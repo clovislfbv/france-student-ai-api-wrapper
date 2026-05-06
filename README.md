@@ -1,109 +1,164 @@
-# France Student AI — Wrapper d'API
+# France Student AI — API Wrapper
 
-Ce dépôt contient un petit wrapper / utilitaire Node.js utilisé pour automatiser l'authentification et l'appel d'APIs via des requêtes HTTP et des soumissions de formulaires.
+Wrapper Node.js pour automatiser l'authentification et le chat avec l'IA France Student via HTTP.
 
 ## Structure du projet
-- [main.js](main.js) : point d'entrée principal du script.
-- [loginService.js](loginService.js) : module gérant l'authentification (login, récupération d'état).
-- playwright_storage_state.json : ancien artefact de session, conservé seulement si vous en avez encore besoin.
-- playwright_cookies.json : ancien artefact de cookies, conservé seulement si vous en avez encore besoin.
+- [main.js](main.js) : serveur HTTP exposant les endpoints `/api/login` et `/chat`.
+- [loginService.js](loginService.js) : module d'authentification HTTP-only (pas de Playwright).
+- [package.json](package.json) : dépendances du projet (aucune actuellement).
+- `.env` : variables d'environnement (credentials, URLs).
 
 ## Prérequis
-- Node.js (version 14+ recommandée)
-- npm ou yarn
+- Node.js (version 14+)
+- Identifiants France Student valides
 
-## Installation
-1. Cloner le dépôt.
-2. Installer les dépendances si un `package.json` est présent :
+## Installation & démarrage
 
 ```bash
+# Installer les dépendances
 npm install
+
+# Configurer les identifiants dans .env
+cp .env.example .env
+# Éditer .env avec LOGIN_USER et LOGIN_PASS
+
+# Démarrer le serveur
+npm start
 # ou
-yarn install
-```
-
-## Utilisation
-- Pour lancer l'application :
-
-```bash
 node main.js
 ```
 
-- L'authentification passe maintenant par des formulaires HTTP; si vous gardez les anciens fichiers de session, ils ne sont plus nécessaires au flux principal.
-- Pour forcer une reconnexion propre, relancez simplement le script avec de nouveaux identifiants.
+Le serveur écoute par défaut sur `http://127.0.0.1:3000`.
 
-## Développement
-- Les parties clés du code : l'entrée est [main.js](main.js) ; la logique d'authentification est dans [loginService.js](loginService.js).
-- Ajouter des logs ou des tests locaux selon besoin.
+## Endpoints
+
+### `POST /api/login`
+
+Vérifier si l'utilisateur est bien connecté.
+
+**Requête** :
+```json
+{
+  "username": "user@example.com",
+  "password": "password"
+}
+```
+
+**Réponse** :
+```json
+{
+  "ok": true,
+  "connected": true
+}
+```
+
+ou
+
+```json
+{
+  "ok": false,
+  "connected": false,
+  "error": "..."
+}
+```
+
+**Notes** :
+- Les identifiants sont optionnels si une session est en cache (TTL 15 min).
+
+---
+
+### `POST /chat`
+
+Envoyer un message à l'IA et recevoir la réponse en SSE.
+
+**Requête** :
+```json
+{
+  "message": "Bonjour, combien font 1 + 1 ?",
+  "newChat": true,
+  "agentId": 101,
+  "enableCanvas": false,
+  "enableWebSearch": false,
+  "images": [],
+  "isIncognito": false,
+  "isPrivate": true
+}
+```
+
+**Paramètres** :
+- `message` (requis) : question ou instruction pour l'IA
+- `newChat` (booléen, défaut `true`) : créer une nouvelle conversation ou ajouter à une existante
+- `chatId` (string) : UUID de la conversation existante (obligatoire si `newChat: false`)
+- `agentId` (nombre, défaut `101`) : ID du modèle IA
+- `enableCanvas`, `enableWebSearch`, `images`, `isIncognito`, `isPrivate` : options avancées
+
+**Réponse** (SSE) :
+```
+event:completed
+data:{"chat_id":"...","message":{"role":"assistant","content":"1 + 1 = 2",...}}
+```
+
+**Exemple avec curl** :
+
+```bash
+# Nouvelle conversation
+curl -X POST http://127.0.0.1:3000/chat \
+  -H "Content-Type: application/json" \
+  -d '{"message":"Bonjour"}'
+
+# Ajouter à une conversation existante
+curl -X POST http://127.0.0.1:3000/chat \
+  -H "Content-Type: application/json" \
+  -d '{
+    "message": "Quelle est ta réponse ?",
+    "newChat": false,
+    "chatId": "7866d6ea-3699-40be-8dca-c67609ed14c6"
+  }'
+```
+
+## Variables d'environnement
+
+Créer un fichier `.env` à la racine :
+
+```bash
+LOGIN_USER=user@example.com
+LOGIN_PASS=password
+PORT=3000
+IA_URL=https://ia.francestudent.org
+```
+
+## Fonctionnement interne
+
+1. **Authentification** : HTTP POST → `my.francestudent.org/login` (CSRF + credentials)
+2. **Session IA** : GET `ia.francestudent.org/login` + OAuth authorize flow
+3. **Chat** : Échange cookies IA → Bearer token → POST `/chats/stream` (SSE)
+4. **Cache** : Sessions valides en cache mémoire pendant 15 minutes
 
 ## Dépannage
-- Erreurs d'authentification : vérifier les identifiants et la connectivité réseau vers `my.francestudent.org` et `ia.francestudent.org`.
-- Erreurs Node : vérifier la version de Node et que les dépendances sont installées.
 
-## Prochaines étapes suggérées
-- Ajouter un `package.json` (si absent) avec des scripts `start` et `login`.
-- Documenter les variables d'environnement nécessaires (s'il y en a).
+| Erreur | Cause | Solution |
+|--------|-------|----------|
+| `401 Unauthorized` | Credentials invalides | Vérifier `LOGIN_USER` et `LOGIN_PASS` |
+| `502 Bad Gateway` | Token Bearer introuvable | Vérifier la connexion à `ia.francestudent.org` |
+| `400 Bad Request` | Paramètres manquants | Vérifier `message` et `chatId` (si `newChat: false`) |
 
-## Contact
-Pour modifications importantes, ouvrez une issue ou contactez l'auteur du dépôt.
-# France Student AI API Wrapper
+## Architecture
 
-Scripts to test and automate login against `ia.francestudent.org`.
+- **Sans Playwright** : utilise uniquement Node HTTPS pour parser les formulaires et les cookies
+- **HTTP-only** : automatisation complète des flux d'authentification et chat via REST
+- **Cache in-memory** : réduit les appels d'authentification répétés
+- **SSE streaming** : réponses de l'IA streamées en temps réel
 
-## Files
+## Prochaines étapes
 
-- `test_login.py`: requests-based login tester that reuses `playwright_cookies.json` when available.
-- `login_playwright.py`: headless Playwright login flow with optional TOTP support.
-- `.env.example`: sample environment variables for Playwright login.
+- Persister le cache de session sur disque (fichier JSON ou Redis)
+- Supporter WebSocket pour le streaming bidirectionnel
+- Ajouter des logs structurés (Winston, Pino)
+- Tester avec d'autres modèles IA (`agentId` différents)
 
-## Setup
+## Licence
 
-Create a virtual environment and install dependencies:
-
-```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install --upgrade pip
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python -m playwright install
-```
-
-## Configuration
-
-Copy the example env file and fill in your credentials:
-
-```bash
-cp .env.example .env
-```
-
-Required variables:
-
-- `LOGIN_USER`
-- `LOGIN_PASS`
-
-Optional variables:
-
-- `TOTP_SECRET`: if the account uses 2FA
-- `PLAYWRIGHT_STORAGE_STATE`: custom storage state file path
-
-## Run
-
-Headless login and cookie persistence:
-
-```bash
-.venv/bin/python login_playwright.py
-```
-
-Visible browser for debugging:
-
-```bash
-.venv/bin/python login_playwright.py --no-headless
-```
-
-Test the session reuse with `requests`:
-
-```bash
-.venv/bin/python test_login.py
-```
+Voir LICENSE si présent.
 
 ## Output
 

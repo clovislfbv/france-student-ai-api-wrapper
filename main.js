@@ -1,5 +1,6 @@
 const http = require('http');
 const { authenticateSession } = require('./loginService');
+const { handleChatRequest } = require('./chatService');
 
 function sendJson(res, statusCode, payload) {
   const body = JSON.stringify(payload, null, 2);
@@ -59,6 +60,7 @@ function createServer() {
         if (!payload.username || !payload.password) {
           sendJson(res, 400, {
             ok: false,
+            connected: false,
             error: 'username et password sont requis',
           });
           return;
@@ -68,13 +70,24 @@ function createServer() {
           username: payload.username,
           password: payload.password,
         });
-        sendJson(res, 200, result);
+        sendJson(res, 200, {
+          ok: result.success,
+          connected: result.success,
+        });
       } catch (error) {
         sendJson(res, 500, {
           ok: false,
+          connected: false,
           error: error.message,
         });
       }
+      return;
+    }
+
+    if (requestUrl.pathname === '/chat' && req.method === 'POST') {
+      const rawBody = await readRequestBody(req);
+      const payload = rawBody ? JSON.parse(rawBody) : {};
+      await handleChatRequest(payload, res);
       return;
     }
 

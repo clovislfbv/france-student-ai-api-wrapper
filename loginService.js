@@ -2,6 +2,10 @@ const fs = require('fs');
 const path = require('path');
 const https = require('https');
 
+// Simple in-memory session cache to avoid requiring credentials on every /chat call
+let cachedSession = null; // { cookieHeader: string, expiresAt: number }
+const SESSION_TTL = 15 * 60 * 1000; // 15 minutes
+
 function loadEnv(filePath = path.join(__dirname, '.env')) {
   const values = {};
 
@@ -383,6 +387,29 @@ async function authenticateSession(credentials = {}, env = loadEnv()) {
   const username = credentials.username || env.LOGIN_USER;
   const password = credentials.password || env.LOGIN_PASS;
 
+  // If no explicit credentials provided, try cached session first
+  const noExplicitCreds = !credentials.username && !credentials.password;
+  if (noExplicitCreds && cachedSession && cachedSession.expiresAt > Date.now()) {
+    try {
+      const validate = await fetchPage(iaUrl, cachedSession.cookieHeader);
+      if (validate && validate.statusCode === 200) {
+        return {
+          success: true,
+          finalCookieHeader: cachedSession.cookieHeader,
+          cached: true,
+          finalIa: {
+            statusCode: validate.statusCode,
+            location: validate.headers ? validate.headers.location || null : null,
+            bodyPreview: validate.body.slice(0, 300),
+          },
+        };
+      }
+    } catch (e) {
+      // fallthrough to re-authenticate
+      cachedSession = null;
+    }
+  }
+
   if (!username || !password) {
     throw new Error('LOGIN_USER ou LOGIN_PASS manquant dans .env');
   }
@@ -423,8 +450,17 @@ async function authenticateSession(credentials = {}, env = loadEnv()) {
   );
   const finalIaResponse = await fetchPage(iaUrl, finalCookies);
 
+  // cache the successful session for subsequent calls
+  if (finalIaResponse && finalIaResponse.statusCode === 200) {
+    cachedSession = {
+      cookieHeader: finalCookies,
+      expiresAt: Date.now() + SESSION_TTL,
+    };
+  }
+
   return {
     success: finalIaResponse.statusCode === 200,
+    finalCookieHeader: finalCookies,
     login: {
       statusCode: loginResponse.statusCode,
       location: loginResponse.headers.location || null,
