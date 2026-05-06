@@ -29,19 +29,29 @@ async function getIABearerToken(finalCookieHeader, iaBase = 'https://ia.francest
   }
 }
 
-function buildChatRequestBody(payload, message) {
+function buildChatRequestBody(payload, message, isNewChat = true) {
+  if (isNewChat) {
+    return JSON.stringify({
+      agentId: payload.agentId || 101,
+      initialContent: message,
+      images: payload.images || [],
+      enableCanvas: payload.enableCanvas !== undefined ? payload.enableCanvas : false,
+      enableWebSearch: payload.enableWebSearch !== undefined ? payload.enableWebSearch : false,
+      isIncognito: payload.isIncognito !== undefined ? payload.isIncognito : false,
+      isPrivate: payload.isPrivate !== undefined ? payload.isPrivate : true,
+    });
+  }
+
   return JSON.stringify({
-    agentId: payload.agentId || 101,
-    initialContent: message,
-    images: payload.images || [],
+    content: message,
     enableCanvas: payload.enableCanvas !== undefined ? payload.enableCanvas : false,
     enableWebSearch: payload.enableWebSearch !== undefined ? payload.enableWebSearch : false,
-    isIncognito: payload.isIncognito !== undefined ? payload.isIncognito : false,
-    isPrivate: payload.isPrivate !== undefined ? payload.isPrivate : true,
+    images: payload.images || [],
   });
 }
 
-function streamChat(streamUrl, streamBody, bearer, res) {
+function streamChat(streamUrl, streamBody, bearer, res, options = {}) {
+  const debugStream = options.debugStream === true;
   const r = https.request(streamUrl, {
     method: 'POST',
     headers: {
@@ -54,9 +64,42 @@ function streamChat(streamUrl, streamBody, bearer, res) {
   }, (resp) => {
     let buffer = '';
     let lastCompletedEvent = null;
+    const rawChunks = [];
+    const parsedEvents = [];
+
+    function considerEvent(eventType, eventData) {
+      if (!eventType || !eventData) {
+        return;
+      }
+
+      let parsedData = null;
+      try {
+        parsedData = JSON.parse(eventData);
+      } catch (e) {
+        parsedData = null;
+      }
+
+      const isCompletedEvent = eventType === 'completed'
+        || eventType === 'response.completed'
+        || (parsedData && parsedData.type === 'response.completed');
+
+      parsedEvents.push({
+        eventType,
+        eventData,
+        parsedData,
+        isCompletedEvent,
+      });
+
+      if (isCompletedEvent) {
+        lastCompletedEvent = parsedData
+          ? `event:${eventType}\ndata:${JSON.stringify(parsedData)}`
+          : `event:${eventType}\ndata:${eventData}`;
+      }
+    }
 
     resp.setEncoding('utf8');
     resp.on('data', (chunk) => {
+      rawChunks.push(chunk);
       buffer += chunk;
       // Parse SSE events (format: "event: type\ndata: {...}\n\n")
       const events = buffer.split('\n\n');
@@ -72,19 +115,18 @@ function streamChat(streamUrl, streamBody, bearer, res) {
             if (line.startsWith('event:')) {
               eventType = line.slice(6).trim();
             } else if (line.startsWith('data:')) {
-              eventData = line.slice(5).trim();
+                  eventData = line.slice(5).trim();
             }
           }
 
-          // Keep the final 'completed' event with the message
-          if (eventType === 'completed' && eventData) {
-            lastCompletedEvent = `event:${eventType}\ndata:${eventData}`;
-          }
+              considerEvent(eventType, eventData);
         }
       }
     });
 
     resp.on('end', () => {
+      const rawStream = rawChunks.join('');
+
       // Handle last partial event if exists
       if (buffer.trim()) {
         const lines = buffer.split('\n');
@@ -99,9 +141,20 @@ function streamChat(streamUrl, streamBody, bearer, res) {
           }
         }
 
-        if (eventType === 'completed' && eventData) {
-          lastCompletedEvent = `event:${eventType}\ndata:${eventData}`;
-        }
+        considerEvent(eventType, eventData);
+      }
+
+      if (debugStream) {
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({
+          ok: true,
+          rawStream,
+          parsedEvents,
+          lastCompletedEvent,
+          statusCode: resp.statusCode || null,
+          headers: resp.headers || {},
+        }, null, 2));
+        return;
       }
 
       // Send only the completed event to client
@@ -146,9 +199,10 @@ async function handleChatRequest(payload, res) {
     }
 
     const finalCookieHeader = session.finalCookieHeader || '';
-    const message = payload.message || payload.text || '';
+    const message = payload.message || payload.text || payload.content || '';
     const newChat = payload.newChat !== undefined ? payload.newChat : true;
     const chatId = payload.chatId || null;
+    const debugStream = payload.debugStream === true || payload.debug === true;
 
     if (!message) {
       res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -178,15 +232,15 @@ async function handleChatRequest(payload, res) {
     if (newChat) {
       // Create new conversation
       streamUrl = new URL('/chats/stream', 'https://api.francestudent.org');
-      streamBody = buildChatRequestBody(payload, message);
+      streamBody = buildChatRequestBody(payload, message, true);
     } else {
       // Add message to existing conversation
       streamUrl = new URL(`/chats/${chatId}`, 'https://api.francestudent.org');
-      streamBody = buildChatRequestBody(payload, message);
+      streamBody = buildChatRequestBody(payload, message, false);
     }
 
     // Stream the response
-    streamChat(streamUrl, streamBody, bearer, res);
+    streamChat(streamUrl, streamBody, bearer, res, { debugStream });
   } catch (error) {
     res.writeHead(500, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ error: error.message }));

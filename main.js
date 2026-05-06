@@ -84,7 +84,7 @@ function createServer() {
       return;
     }
 
-    if (requestUrl.pathname === '/chat' && req.method === 'POST') {
+    if (requestUrl.pathname === '/api/chat' && req.method === 'POST') {
       const rawBody = await readRequestBody(req);
       const payload = rawBody ? JSON.parse(rawBody) : {};
       await handleChatRequest(payload, res);

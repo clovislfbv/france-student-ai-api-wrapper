@@ -3,10 +3,14 @@
 Wrapper Node.js pour automatiser l'authentification et le chat avec l'IA France Student via HTTP.
 
 ## Structure du projet
-- [main.js](main.js) : serveur HTTP exposant les endpoints `/api/login` et `/chat`.
+- [main.js](main.js) : serveur HTTP exposant les endpoints `/api/login` et `/api/chat`.
 - [loginService.js](loginService.js) : module d'authentification HTTP-only (pas de Playwright).
 - [package.json](package.json) : dépendances du projet (aucune actuellement).
 - `.env` : variables d'environnement (credentials, URLs).
+
+- `/api/chat` peut utiliser uniquement les variables du fichier `.env`.
+- Si tu appelles d'abord `/api/login`, les identifiants sont aussi mémorisés en mémoire pour les appels suivants.
+- `/api/login` est utile pour vérifier le statut de connexion, mais il n'est pas obligatoire avant `/api/chat`.
 
 ## Prérequis
 - Node.js (version 14+)
@@ -67,7 +71,7 @@ ou
 
 ---
 
-### `POST /chat`
+### `POST /api/chat`
 
 Envoyer un message à l'IA et recevoir la réponse en SSE.
 
@@ -92,6 +96,11 @@ Envoyer un message à l'IA et recevoir la réponse en SSE.
 - `agentId` (nombre, défaut `101`) : ID du modèle IA
 - `enableCanvas`, `enableWebSearch`, `images`, `isIncognito`, `isPrivate` : options avancées
 
+- **Authentification** :
+- Si `LOGIN_USER` et `LOGIN_PASS` sont présents dans `.env`, `/api/chat` peut fonctionner sans envoyer `username` et `password`.
+- Si une session a déjà été créée via `/api/login`, `/api/chat` peut réutiliser les identifiants mémorisés en mémoire.
+- Si aucune de ces sources n'est disponible, il faut fournir `username` et `password` dans la requête ou les ajouter au fichier `.env`.
+
 **Réponse** (SSE) :
 ```
 event:completed
@@ -102,12 +111,12 @@ data:{"chat_id":"...","message":{"role":"assistant","content":"1 + 1 = 2",...}}
 
 ```bash
 # Nouvelle conversation
-curl -X POST http://127.0.0.1:3000/chat \
+curl -X POST http://127.0.0.1:3000/api/chat \
   -H "Content-Type: application/json" \
   -d '{"message":"Bonjour"}'
 
 # Ajouter à une conversation existante
-curl -X POST http://127.0.0.1:3000/chat \
+curl -X POST http://127.0.0.1:3000/api/chat \
   -H "Content-Type: application/json" \
   -d '{
     "message": "Quelle est ta réponse ?",
@@ -159,10 +168,3 @@ IA_URL=https://ia.francestudent.org
 ## Licence
 
 Voir LICENSE si présent.
-
-## Output
-
-- `playwright_cookies.json`
-- `playwright_storage_state.json`
-
-These files can be reused by later runs to avoid manual interaction.
