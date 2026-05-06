@@ -1,12 +1,12 @@
 # France Student AI — Wrapper d'API
 
-Ce dépôt contient un petit wrapper / utilitaire Node.js utilisé pour automatiser l'authentification et l'appel d'APIs (avec un petit usage de Playwright pour persister l'état de session).
+Ce dépôt contient un petit wrapper / utilitaire Node.js utilisé pour automatiser l'authentification et l'appel d'APIs via des requêtes HTTP et des soumissions de formulaires.
 
 ## Structure du projet
 - [main.js](main.js) : point d'entrée principal du script.
 - [loginService.js](loginService.js) : module gérant l'authentification (login, récupération d'état).
-- playwright_storage_state.json : (optionnel) état de session Playwright sérialisé.
-- playwright_cookies.json : (optionnel) cookies exportés pour réutilisation.
+- playwright_storage_state.json : ancien artefact de session, conservé seulement si vous en avez encore besoin.
+- playwright_cookies.json : ancien artefact de cookies, conservé seulement si vous en avez encore besoin.
 
 ## Prérequis
 - Node.js (version 14+ recommandée)
@@ -29,15 +29,15 @@ yarn install
 node main.js
 ```
 
-- Si le projet utilise Playwright pour l'authentification, les fichiers `playwright_storage_state.json` et `playwright_cookies.json` contiennent l'état sérialisé et peuvent être réutilisés pour éviter de se reconnecter manuellement.
-- Pour forcer une reconnexion propre, supprimez ces fichiers puis relancez le script.
+- L'authentification passe maintenant par des formulaires HTTP; si vous gardez les anciens fichiers de session, ils ne sont plus nécessaires au flux principal.
+- Pour forcer une reconnexion propre, relancez simplement le script avec de nouveaux identifiants.
 
 ## Développement
 - Les parties clés du code : l'entrée est [main.js](main.js) ; la logique d'authentification est dans [loginService.js](loginService.js).
 - Ajouter des logs ou des tests locaux selon besoin.
 
 ## Dépannage
-- Erreurs d'authentification : vérifier que `playwright_storage_state.json` est valide ou la supprimer pour recréer l'état.
+- Erreurs d'authentification : vérifier les identifiants et la connectivité réseau vers `my.francestudent.org` et `ia.francestudent.org`.
 - Erreurs Node : vérifier la version de Node et que les dépendances sont installées.
 
 ## Prochaines étapes suggérées

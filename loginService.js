@@ -1,7 +1,6 @@
 const fs = require('fs');
 const path = require('path');
 const https = require('https');
-const { chromium } = require('playwright');
 
 function loadEnv(filePath = path.join(__dirname, '.env')) {
   const values = {};
@@ -31,49 +30,196 @@ function loadEnv(filePath = path.join(__dirname, '.env')) {
   return values;
 }
 
-function fetchPage(url, cookies = '') {
-  return new Promise((resolve, reject) => {
-    const request = https.get(url, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        ...(cookies ? { Cookie: cookies } : {}),
-      },
-    }, (response) => {
-      let body = '';
+function createCookieJar(cookieHeader = '') {
+  const jar = new Map();
 
-      response.setEncoding('utf8');
-      response.on('data', (chunk) => {
-        body += chunk;
-      });
+  for (const part of cookieHeader.split(';')) {
+    const entry = part.trim();
+    if (!entry) {
+      continue;
+    }
 
-      response.on('end', () => {
-        resolve({
-          statusCode: response.statusCode,
-          headers: response.headers,
-          body,
-        });
-      });
-    });
+    const separatorIndex = entry.indexOf('=');
+    if (separatorIndex === -1) {
+      continue;
+    }
 
-    request.on('error', reject);
-  });
+    jar.set(entry.slice(0, separatorIndex), entry.slice(separatorIndex + 1));
+  }
+
+  return jar;
 }
 
-function postForm(url, formData, cookies = '') {
+function cookieJarToHeader(jar) {
+  return Array.from(jar.entries())
+    .map(([name, value]) => `${name}=${value}`)
+    .join('; ');
+}
+
+function cookieJarToArray(jar) {
+  return Array.from(jar.entries()).map(([name, value]) => ({ name, value }));
+}
+
+function applySetCookieHeader(jar, setCookieHeader) {
+  if (!setCookieHeader) {
+    return;
+  }
+
+  const cookies = Array.isArray(setCookieHeader) ? setCookieHeader : [setCookieHeader];
+  for (const cookie of cookies) {
+    const pair = cookie.split(';', 1)[0];
+    const separatorIndex = pair.indexOf('=');
+    if (separatorIndex === -1) {
+      continue;
+    }
+
+    jar.set(pair.slice(0, separatorIndex), pair.slice(separatorIndex + 1));
+  }
+}
+
+function buildMultipartBody(fields) {
+  const boundary = `----FranceStudentBoundary${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`;
+  const parts = [];
+
+  for (const [name, value] of Object.entries(fields)) {
+    parts.push(`--${boundary}\r\n`);
+    parts.push(`Content-Disposition: form-data; name="${name}"\r\n\r\n`);
+    parts.push(`${value}\r\n`);
+  }
+
+  parts.push(`--${boundary}--\r\n`);
+
+  return {
+    body: parts.join(''),
+    boundary,
+  };
+}
+
+function extractHtmlTitle(html) {
+  const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  if (!titleMatch) {
+    return '';
+  }
+
+  return titleMatch[1].replace(/\s+/g, ' ').trim();
+}
+
+function extractFormInputs(formHtml) {
+  const fields = {};
+  const inputRegex = /<input\b([^>]*)>/gi;
+
+  for (const match of formHtml.matchAll(inputRegex)) {
+    const attributes = match[1];
+    const nameMatch = attributes.match(/\bname=["']([^"']+)["']/i);
+    if (!nameMatch) {
+      continue;
+    }
+
+    const typeMatch = attributes.match(/\btype=["']([^"']+)["']/i);
+    const inputType = (typeMatch ? typeMatch[1] : '').toLowerCase();
+    if (inputType && !['hidden', 'submit', 'button'].includes(inputType)) {
+      continue;
+    }
+
+    const valueMatch = attributes.match(/\bvalue=["']([^"']*)["']/i);
+    fields[nameMatch[1]] = valueMatch ? valueMatch[1] : '';
+  }
+
+  return fields;
+}
+
+function findFormByButtonLabel(html, labelPattern) {
+  const formRegex = /<form\b([^>]*)>([\s\S]*?)<\/form>/gi;
+  const matcher = labelPattern instanceof RegExp
+    ? new RegExp(labelPattern.source, labelPattern.flags)
+    : new RegExp(String(labelPattern), 'i');
+
+  for (const match of html.matchAll(formRegex)) {
+    const formHtml = match[0];
+    if (!matcher.test(formHtml)) {
+      continue;
+    }
+
+    const attributes = match[1];
+    const actionMatch = attributes.match(/\baction=["']([^"']*)["']/i);
+    const methodMatch = attributes.match(/\bmethod=["']([^"']*)["']/i);
+    const encTypeMatch = attributes.match(/\b(?:enctype|encType)=["']([^"']*)["']/i);
+
+    return {
+      action: actionMatch ? actionMatch[1] : '',
+      method: methodMatch ? methodMatch[1] : 'GET',
+      encType: encTypeMatch ? encTypeMatch[1] : 'application/x-www-form-urlencoded',
+      fields: extractFormInputs(formHtml),
+    };
+  }
+
+  return null;
+}
+
+function buildFormRequest(form, currentUrl) {
+  const targetUrl = new URL(form.action || currentUrl, currentUrl).href;
+  const method = (form.method || 'GET').toUpperCase();
+  const fields = { ...form.fields };
+
+  if (method === 'GET') {
+    const requestUrl = new URL(targetUrl);
+    for (const [name, value] of Object.entries(fields)) {
+      requestUrl.searchParams.set(name, value);
+    }
+
+    return {
+      url: requestUrl.href,
+      method,
+      headers: {},
+      body: null,
+    };
+  }
+
+  if ((form.encType || '').toLowerCase().includes('multipart/form-data')) {
+    const multipart = buildMultipartBody(fields);
+    return {
+      url: targetUrl,
+      method,
+      headers: {
+        'Content-Type': `multipart/form-data; boundary=${multipart.boundary}`,
+      },
+      body: multipart.body,
+    };
+  }
+
+  return {
+    url: targetUrl,
+    method,
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: new URLSearchParams(fields).toString(),
+  };
+}
+
+function requestPage(url, options = {}) {
+  const {
+    method = 'GET',
+    headers = {},
+    body = null,
+    cookieJar = createCookieJar(),
+    followRedirects = false,
+    maxRedirects = 5,
+  } = options;
+
   return new Promise((resolve, reject) => {
-    const body = new URLSearchParams(formData).toString();
     const request = https.request(url, {
-      method: 'POST',
+      method,
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
         Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'Content-Length': Buffer.byteLength(body),
-        ...(cookies ? { Cookie: cookies } : {}),
+        ...(cookieJar.size ? { Cookie: cookieJarToHeader(cookieJar) } : {}),
+        ...headers,
       },
     }, (response) => {
       let responseBody = '';
+
+      applySetCookieHeader(cookieJar, response.headers['set-cookie']);
 
       response.setEncoding('utf8');
       response.on('data', (chunk) => {
@@ -81,17 +227,65 @@ function postForm(url, formData, cookies = '') {
       });
 
       response.on('end', () => {
+        const statusCode = response.statusCode || 0;
+        const location = response.headers.location;
+        const isRedirect = [301, 302, 303, 307, 308].includes(statusCode);
+
+        if (followRedirects && isRedirect && location && maxRedirects > 0) {
+          const nextUrl = new URL(location, url).href;
+          const nextMethod = statusCode === 303 || ((statusCode === 301 || statusCode === 302) && method === 'POST')
+            ? 'GET'
+            : method;
+
+          requestPage(nextUrl, {
+            method: nextMethod,
+            headers: nextMethod === 'GET' ? {} : headers,
+            body: nextMethod === 'GET' ? null : body,
+            cookieJar,
+            followRedirects: true,
+            maxRedirects: maxRedirects - 1,
+          }).then(resolve, reject);
+          return;
+        }
+
         resolve({
-          statusCode: response.statusCode,
+          statusCode,
           headers: response.headers,
           body: responseBody,
+          url,
+          title: extractHtmlTitle(responseBody),
+          cookies: cookieJarToArray(cookieJar),
+          cookieHeader: cookieJarToHeader(cookieJar),
         });
       });
     });
 
     request.on('error', reject);
-    request.write(body);
+
+    if (body) {
+      request.write(body);
+    }
+
     request.end();
+  });
+}
+
+function fetchPage(url, cookies = '') {
+  return requestPage(url, {
+    cookieJar: createCookieJar(cookies),
+  });
+}
+
+function postForm(url, formData, cookies = '') {
+  const body = new URLSearchParams(formData).toString();
+  return requestPage(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      'Content-Length': Buffer.byteLength(body),
+    },
+    body,
+    cookieJar: createCookieJar(cookies),
   });
 }
 
@@ -107,31 +301,25 @@ function buildCookieHeader(headers) {
 }
 
 function mergeCookieHeaders(...cookieHeaders) {
-  return cookieHeaders.filter(Boolean).join('; ');
-}
+  const jar = new Map();
 
-function parseCookieHeader(cookieHeader, url) {
-  if (!cookieHeader) {
-    return [];
-  }
-
-  return cookieHeader
-    .split(';')
-    .map((part) => part.trim())
-    .filter(Boolean)
-    .map((part) => {
-      const separatorIndex = part.indexOf('=');
-      if (separatorIndex === -1) {
-        return null;
+  for (const cookieHeader of cookieHeaders.filter(Boolean)) {
+    for (const entry of cookieHeader.split(';')) {
+      const cookie = entry.trim();
+      if (!cookie) {
+        continue;
       }
 
-      return {
-        name: part.slice(0, separatorIndex),
-        value: part.slice(separatorIndex + 1),
-        url,
-      };
-    })
-    .filter(Boolean);
+      const separatorIndex = cookie.indexOf('=');
+      if (separatorIndex === -1) {
+        continue;
+      }
+
+      jar.set(cookie.slice(0, separatorIndex), cookie.slice(separatorIndex + 1));
+    }
+  }
+
+  return cookieJarToHeader(jar);
 }
 
 function extractCsrfToken(html) {
@@ -150,47 +338,42 @@ function extractCsrfToken(html) {
   return null;
 }
 
-function cookiesToPlaywrightCookies(cookieHeader, url) {
-  return parseCookieHeader(cookieHeader, url).map((cookie) => ({
-    name: cookie.name,
-    value: cookie.value,
-    url: cookie.url,
-  }));
-}
-
 async function clickAuthButtons(url, myCookies = '', iaCookies = '') {
-  const browser = await chromium.launch({ headless: true });
+  const cookieJar = createCookieJar(mergeCookieHeaders(myCookies, iaCookies));
+  let currentPage = await requestPage(url, {
+    cookieJar,
+  });
 
-  try {
-    const context = await browser.newContext();
-    await context.addCookies([
-      ...cookiesToPlaywrightCookies(myCookies, 'https://my.francestudent.org'),
-      ...cookiesToPlaywrightCookies(iaCookies, 'https://ia.francestudent.org'),
-    ]);
-
-    const page = await context.newPage();
-    await page.goto(url, { waitUntil: 'domcontentloaded' });
-
-    const continueButton = page.getByRole('button', { name: /Continuer avec France Student/i });
-    if (await continueButton.count()) {
-      await continueButton.first().click();
-      await page.waitForLoadState('networkidle').catch(() => {});
-    }
-
-    const authorizeButton = page.getByRole('button', { name: /Autoriser/i });
-    if (await authorizeButton.count()) {
-      await authorizeButton.first().click();
-      await page.waitForLoadState('networkidle').catch(() => {});
-    }
-
-    return {
-      url: page.url(),
-      title: await page.title(),
-      cookies: await context.cookies(),
-    };
-  } finally {
-    await browser.close();
+  const continueForm = findFormByButtonLabel(currentPage.body, /Continuer avec France Student/i);
+  if (continueForm) {
+    const continueRequest = buildFormRequest(continueForm, currentPage.url);
+    currentPage = await requestPage(continueRequest.url, {
+      method: continueRequest.method,
+      headers: continueRequest.headers,
+      body: continueRequest.body,
+      cookieJar,
+      followRedirects: true,
+    });
   }
+
+  const authorizeForm = findFormByButtonLabel(currentPage.body, /Autoriser|Authorize/i);
+  if (authorizeForm) {
+    const authorizeRequest = buildFormRequest(authorizeForm, currentPage.url);
+    currentPage = await requestPage(authorizeRequest.url, {
+      method: authorizeRequest.method,
+      headers: authorizeRequest.headers,
+      body: authorizeRequest.body,
+      cookieJar,
+      followRedirects: true,
+    });
+  }
+
+  return {
+    url: currentPage.url,
+    title: currentPage.title,
+    cookies: currentPage.cookies,
+    cookieHeader: currentPage.cookieHeader,
+  };
 }
 
 async function authenticateSession(credentials = {}, env = loadEnv()) {
@@ -225,7 +408,7 @@ async function authenticateSession(credentials = {}, env = loadEnv()) {
 
   const iaResponse = await fetchPage(iaUrl);
   const iaCookies = buildCookieHeader(iaResponse.headers);
-  const iaLoginGetResponse = await fetchPage(iaLoginUrl, iaCookies);
+  const iaLoginGetResponse = await fetchPage(iaLoginUrl, mergeCookieHeaders(mySessionCookies, iaCookies));
 
   const iaLoginResponse = await clickAuthButtons(
     iaLoginUrl,
@@ -236,7 +419,7 @@ async function authenticateSession(credentials = {}, env = loadEnv()) {
   const finalCookies = mergeCookieHeaders(
     mySessionCookies,
     iaCookies,
-    iaLoginResponse.cookies.map((cookie) => `${cookie.name}=${cookie.value}`).join('; ')
+    iaLoginResponse.cookieHeader || iaLoginResponse.cookies.map((cookie) => `${cookie.name}=${cookie.value}`).join('; ')
   );
   const finalIaResponse = await fetchPage(iaUrl, finalCookies);
 

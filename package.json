@@ -1,7 +1,7 @@
 {
   "name": "france-student-ai-api-wrapper",
   "version": "0.1.0",
-  "description": "Wrapper/utilitaire pour automatiser l'authentification et l'appel d'APIs (Playwright)",
+  "description": "Wrapper/utilitaire pour automatiser l'authentification et l'appel d'APIs",
   "main": "main.js",
   "scripts": {
     "start": "node main.js",
@@ -13,7 +13,5 @@
   "engines": {
     "node": ">=14"
   },
-  "dependencies": {
-    "playwright": "^1.59.1"
-  }
+  "dependencies": {}
 }
