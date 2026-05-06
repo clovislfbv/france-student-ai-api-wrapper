@@ -5,6 +5,7 @@ const https = require('https');
 // Simple in-memory session cache to avoid requiring credentials on every /chat call
 let cachedSession = null; // { cookieHeader: string, expiresAt: number }
 const SESSION_TTL = 15 * 60 * 1000; // 15 minutes
+let rememberedCredentials = null; // { username: string, password: string }
 
 function loadEnv(filePath = path.join(__dirname, '.env')) {
   const values = {};
@@ -384,8 +385,8 @@ async function authenticateSession(credentials = {}, env = loadEnv()) {
   const loginUrl = env.LOGIN_URL || 'https://my.francestudent.org/login';
   const iaUrl = env.IA_URL || 'https://ia.francestudent.org/';
   const iaLoginUrl = env.IA_LOGIN_URL || 'https://ia.francestudent.org/login';
-  const username = credentials.username || env.LOGIN_USER;
-  const password = credentials.password || env.LOGIN_PASS;
+  const username = credentials.username || env.LOGIN_USER || (rememberedCredentials ? rememberedCredentials.username : undefined);
+  const password = credentials.password || env.LOGIN_PASS || (rememberedCredentials ? rememberedCredentials.password : undefined);
 
   // If no explicit credentials provided, try cached session first
   const noExplicitCreds = !credentials.username && !credentials.password;
@@ -413,6 +414,13 @@ async function authenticateSession(credentials = {}, env = loadEnv()) {
   if (!username || !password) {
     throw new Error('LOGIN_USER ou LOGIN_PASS manquant dans .env');
   }
+
+  // Keep the latest successful credentials in memory so /chat can re-authenticate
+  // even when credentials are not provided again and .env is empty.
+  rememberedCredentials = {
+    username,
+    password,
+  };
 
   const loginPage = await fetchPage(loginUrl);
   if (loginPage.statusCode !== 200) {
