@@ -3,9 +3,23 @@ const { authenticateSession } = require('./loginService');
 
 async function getIABearerToken(finalCookieHeader, iaBase = 'https://ia.francestudent.org') {
   try {
-    const sessUrl = new URL('/api/auth/session', iaBase);
-    const sessResp = await new Promise((resolve, reject) => {
-      const r = https.request(sessUrl, { method: 'GET', headers: { Cookie: finalCookieHeader, 'User-Agent': 'node', Accept: 'application/json' } }, (resp) => {
+    const tokenUrl = new URL('/api/auth/api-token', iaBase);
+    const tokenResp = await new Promise((resolve, reject) => {
+      const r = https.request(tokenUrl, {
+        method: 'GET',
+        headers: {
+          Accept: '*/*',
+          'Accept-Language': 'fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7',
+          'Cache-Control': 'no-cache',
+          Cookie: finalCookieHeader,
+          Pragma: 'no-cache',
+          Referer: new URL('/', iaBase).href,
+          'Sec-Fetch-Dest': 'empty',
+          'Sec-Fetch-Mode': 'cors',
+          'Sec-Fetch-Site': 'same-origin',
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36',
+        },
+      }, (resp) => {
         let d = '';
         resp.setEncoding('utf8');
         resp.on('data', (c) => d += c);
@@ -15,12 +29,13 @@ async function getIABearerToken(finalCookieHeader, iaBase = 'https://ia.francest
       r.end();
     });
 
-    if (sessResp && sessResp.statusCode === 200) {
+    if (tokenResp && tokenResp.statusCode === 200) {
       try {
-        const j = JSON.parse(sessResp.body);
-        return j.sessionToken || j.token || null;
+        const j = JSON.parse(tokenResp.body);
+        return j.token || j.apiToken || j.accessToken || j.bearerToken || j.sessionToken || null;
       } catch (e) {
-        return null;
+        const token = tokenResp.body.trim();
+        return token || null;
       }
     }
     return null;
