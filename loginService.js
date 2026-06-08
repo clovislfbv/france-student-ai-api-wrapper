@@ -385,8 +385,18 @@ async function authenticateSession(credentials = {}, env = loadEnv()) {
   const loginUrl = env.LOGIN_URL || 'https://my.francestudent.org/login';
   const iaUrl = env.IA_URL || 'https://ia.francestudent.org/';
   const iaLoginUrl = env.IA_LOGIN_URL || 'https://ia.francestudent.org/login';
-  const username = credentials.username || env.LOGIN_USER || (rememberedCredentials ? rememberedCredentials.username : undefined);
-  const password = credentials.password || env.LOGIN_PASS || (rememberedCredentials ? rememberedCredentials.password : undefined);
+  const username = credentials.username
+    || env.LOGIN_USER
+    || env.FRANCE_STUDENT_USER
+    || process.env.LOGIN_USER
+    || process.env.FRANCE_STUDENT_USER
+    || (rememberedCredentials ? rememberedCredentials.username : undefined);
+  const password = credentials.password
+    || env.LOGIN_PASS
+    || env.FRANCE_STUDENT_PASS
+    || process.env.LOGIN_PASS
+    || process.env.FRANCE_STUDENT_PASS
+    || (rememberedCredentials ? rememberedCredentials.password : undefined);
 
   // If no explicit credentials provided, try cached session first
   const noExplicitCreds = !credentials.username && !credentials.password;
@@ -412,7 +422,7 @@ async function authenticateSession(credentials = {}, env = loadEnv()) {
   }
 
   if (!username || !password) {
-    throw new Error('LOGIN_USER ou LOGIN_PASS manquant dans .env');
+    throw new Error('Identifiants manquants: définissez LOGIN_USER/LOGIN_PASS ou FRANCE_STUDENT_USER/FRANCE_STUDENT_PASS');
   }
 
   // Keep the latest successful credentials in memory so /chat can re-authenticate
