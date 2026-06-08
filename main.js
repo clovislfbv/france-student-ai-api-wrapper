@@ -1,6 +1,7 @@
 const http = require('http');
 const { authenticateSession } = require('./loginService');
 const { handleChatRequest } = require('./chatService');
+const { handleAgentsRequest } = require('./agentsService');
 
 function sendJson(res, statusCode, payload) {
   const body = JSON.stringify(payload, null, 2);
@@ -88,6 +89,11 @@ function createServer() {
       const rawBody = await readRequestBody(req);
       const payload = rawBody ? JSON.parse(rawBody) : {};
       await handleChatRequest(payload, res);
+      return;
+    }
+
+    if (requestUrl.pathname === '/api/agents' && req.method === 'GET') {
+      await handleAgentsRequest(res);
       return;
     }
 

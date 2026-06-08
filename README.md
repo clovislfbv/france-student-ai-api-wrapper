@@ -1,16 +1,19 @@
 # France Student AI — API Wrapper
 
-Wrapper Node.js pour automatiser l'authentification et le chat avec l'IA France Student via HTTP.
+Wrapper Node.js pour automatiser l'authentification, le chat et la récupération des modèles/agents disponibles avec l'IA France Student via HTTP.
 
 ## Structure du projet
-- [main.js](main.js) : serveur HTTP exposant les endpoints `/api/login` et `/api/chat`.
+- [main.js](main.js) : serveur HTTP exposant les endpoints `/api/login`, `/api/chat` et `/api/agents`.
 - [loginService.js](loginService.js) : module d'authentification HTTP-only (pas de Playwright).
+- [chatService.js](chatService.js) : module de chat IA et récupération du token Bearer IA.
+- [agentsService.js](agentsService.js) : module de récupération des modèles/agents disponibles via `GET /chats/agents` France Student.
 - [package.json](package.json) : dépendances du projet (aucune actuellement).
 - `.env` : variables d'environnement (credentials, URLs).
 
 - `/api/chat` peut utiliser uniquement les variables du fichier `.env`.
+- `/api/agents` peut utiliser uniquement les variables du fichier `.env` ou la session déjà en cache.
 - Si tu appelles d'abord `/api/login`, les identifiants sont aussi mémorisés en mémoire pour les appels suivants.
-- `/api/login` est utile pour vérifier le statut de connexion, mais il n'est pas obligatoire avant `/api/chat`.
+- `/api/login` est utile pour vérifier le statut de connexion, mais il n'est pas obligatoire avant `/api/chat` ou `/api/agents`.
 
 ## Prérequis
 - Node.js (version 14+)
@@ -132,6 +135,31 @@ curl -X POST http://127.0.0.1:3000/api/chat \
   }'
 ```
 
+---
+
+### `GET /api/agents`
+
+Récupérer la liste des modèles/agents disponibles depuis France Student.
+
+Cet endpoint :
+1. réutilise la session France Student en cache ou s'authentifie avec `LOGIN_USER` / `LOGIN_PASS`,
+2. récupère le token Bearer IA via `ia.francestudent.org/api/auth/api-token`,
+3. appelle `GET https://api.francestudent.org/chats/agents`,
+4. renvoie directement la réponse JSON de France Student.
+
+**Requête** : aucun body.
+
+**Exemple avec curl** :
+
+```bash
+curl http://127.0.0.1:3000/api/agents
+```
+
+**Erreurs possibles** :
+- `502` si l'authentification France Student échoue.
+- `502` si le token Bearer IA ne peut pas être récupéré.
+- `500` si une erreur interne survient ou si la réponse de France Student n'est pas un JSON valide.
+
 ## Variables d'environnement
 
 Créer un fichier `.env` à la racine :
@@ -147,8 +175,9 @@ IA_URL=https://ia.francestudent.org
 
 1. **Authentification** : HTTP POST → `my.francestudent.org/login` (CSRF + credentials)
 2. **Session IA** : GET `ia.francestudent.org/login` + OAuth authorize flow
-3. **Chat** : Échange cookies IA → Bearer token → POST `/chats/stream` (SSE)
-4. **Cache** : Sessions valides en cache mémoire pendant 15 minutes
+3. **Agents** : Échange cookies IA → Bearer token → GET `/chats/agents`
+4. **Chat** : Échange cookies IA → Bearer token → POST `/chats/stream` (SSE)
+5. **Cache** : Sessions valides en cache mémoire pendant 15 minutes
 
 ## Dépannage
 
@@ -157,6 +186,7 @@ IA_URL=https://ia.francestudent.org
 | `401 Unauthorized` | Credentials invalides | Vérifier `LOGIN_USER` et `LOGIN_PASS` |
 | `502 Bad Gateway` | Token Bearer introuvable | Vérifier la connexion à `ia.francestudent.org` |
 | `400 Bad Request` | Paramètres manquants | Vérifier `message` et `chatId` (si `newChat: false`) |
+| `500 Internal Server Error` sur `/api/agents` | Réponse agents invalide ou erreur interne | Vérifier la disponibilité de `api.francestudent.org/chats/agents` |
 
 ## Architecture
 
