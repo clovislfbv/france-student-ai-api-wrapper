@@ -80,6 +80,7 @@ Envoyer un message à l'IA et recevoir la réponse en SSE.
 {
   "message": "Bonjour, combien font 1 + 1 ?",
   "newChat": true,
+  "llmId": 101,
   "agentId": 101,
   "enableCanvas": false,
   "enableWebSearch": false,
@@ -93,7 +94,8 @@ Envoyer un message à l'IA et recevoir la réponse en SSE.
 - `message` (requis) : question ou instruction pour l'IA
 - `newChat` (booléen, défaut `true`) : créer une nouvelle conversation ou ajouter à une existante
 - `chatId` (string) : UUID de la conversation existante (obligatoire si `newChat: false`)
-- `agentId` (nombre, défaut `101`) : ID du modèle IA
+- `llmId` (nombre ou string, défaut `101`) : ID du LLM à utiliser pour une nouvelle conversation
+- `agentId` (nombre ou string, défaut `101`) : ancien nom du même paramètre, conservé pour compatibilité. Si `llmId` et `agentId` sont fournis ensemble, `llmId` est prioritaire.
 - `enableCanvas`, `enableWebSearch`, `images`, `isIncognito`, `isPrivate` : options avancées
 
 - **Authentification** :
@@ -114,6 +116,11 @@ data:{"chat_id":"...","message":{"role":"assistant","content":"1 + 1 = 2",...}}
 curl -X POST http://127.0.0.1:3000/api/chat \
   -H "Content-Type: application/json" \
   -d '{"message":"Bonjour"}'
+
+# Nouvelle conversation avec choix du LLM
+curl -X POST http://127.0.0.1:3000/api/chat \
+  -H "Content-Type: application/json" \
+  -d '{"message":"Bonjour","llmId":101}'
 
 # Ajouter à une conversation existante
 curl -X POST http://127.0.0.1:3000/api/chat \

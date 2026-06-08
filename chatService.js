@@ -44,10 +44,14 @@ async function getIABearerToken(finalCookieHeader, iaBase = 'https://ia.francest
   }
 }
 
+function getLlmId(payload) {
+  return payload.llmId ?? payload.agentId ?? 101;
+}
+
 function buildChatRequestBody(payload, message, isNewChat = true) {
   if (isNewChat) {
     return JSON.stringify({
-      agentId: payload.agentId || 101,
+      agentId: getLlmId(payload),
       initialContent: message,
       images: payload.images || [],
       enableCanvas: payload.enableCanvas !== undefined ? payload.enableCanvas : false,
@@ -264,6 +268,7 @@ async function handleChatRequest(payload, res) {
 
 module.exports = {
   getIABearerToken,
+  getLlmId,
   buildChatRequestBody,
   streamChat,
   handleChatRequest,
