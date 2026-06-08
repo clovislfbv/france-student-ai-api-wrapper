@@ -9,9 +9,7 @@ COPY package*.json ./
 RUN npm install
 
 # Copy application source
-COPY main.js ./
-COPY chatService.js ./
-COPY loginService.js ./
+COPY ./*.js ./
 
 ENV PORT=3000
 ENV NODE_ENV=production
