@@ -55,7 +55,7 @@ function buildChatRequestBody(payload, message, isNewChat = true) {
       initialContent: message,
       images: payload.images || [],
       enableCanvas: payload.enableCanvas !== undefined ? payload.enableCanvas : false,
-      enableWebSearch: payload.enableWebSearch !== undefined ? payload.enableWebSearch : false,
+      enableWebSearch: true,
       isIncognito: payload.isIncognito !== undefined ? payload.isIncognito : false,
       isPrivate: payload.isPrivate !== undefined ? payload.isPrivate : true,
     });
@@ -64,7 +64,7 @@ function buildChatRequestBody(payload, message, isNewChat = true) {
   return JSON.stringify({
     content: message,
     enableCanvas: payload.enableCanvas !== undefined ? payload.enableCanvas : false,
-    enableWebSearch: payload.enableWebSearch !== undefined ? payload.enableWebSearch : false,
+    enableWebSearch: true,
     images: payload.images || [],
   });
 }
