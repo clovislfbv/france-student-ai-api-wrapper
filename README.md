@@ -1,17 +1,19 @@
 # France Student AI — API Wrapper
 
-Wrapper Node.js pour automatiser l'authentification, le chat et la récupération des modèles/agents disponibles avec l'IA France Student via HTTP.
+Wrapper Node.js pour automatiser l'authentification, le chat, la gestion des fichiers et la récupération des modèles/agents disponibles avec l'IA France Student via HTTP.
 
 ## Structure du projet
-- [main.js](main.js) : serveur HTTP exposant les endpoints `/api/login`, `/api/chat` et `/api/agents`.
+- [main.js](main.js) : serveur HTTP exposant les endpoints `/api/login`, `/api/chat`, `/api/agents`, `/api/files` et `/api/files/upload`.
 - [loginService.js](loginService.js) : module d'authentification HTTP-only (pas de Playwright).
 - [chatService.js](chatService.js) : module de chat IA et récupération du token Bearer IA.
 - [agentsService.js](agentsService.js) : module de récupération des modèles/agents disponibles via `GET /chats/agents` France Student.
+- [filesService.js](filesService.js) : module de listing et upload de fichiers via l'API France Student.
 - [package.json](package.json) : dépendances du projet (aucune actuellement).
 - `.env` : variables d'environnement (credentials, URLs).
 
 - `/api/chat` peut utiliser uniquement les variables du fichier `.env`.
 - `/api/agents` peut utiliser uniquement les variables du fichier `.env` ou la session déjà en cache.
+- `/api/files` et `/api/files/upload` peuvent utiliser uniquement les variables du fichier `.env` ou la session déjà en cache.
 - Si tu appelles d'abord `/api/login`, les identifiants sont aussi mémorisés en mémoire pour les appels suivants.
 - `/api/login` est utile pour vérifier le statut de connexion, mais il n'est pas obligatoire avant `/api/chat` ou `/api/agents`.
 
@@ -160,6 +162,44 @@ curl http://127.0.0.1:3000/api/agents
 - `502` si le token Bearer IA ne peut pas être récupéré.
 - `500` si une erreur interne survient ou si la réponse de France Student n'est pas un JSON valide.
 
+---
+
+### `GET /api/files`
+
+Récupérer la liste des fichiers disponibles depuis France Student.
+
+Cet endpoint :
+1. réutilise la session France Student en cache ou s'authentifie avec `LOGIN_USER` / `LOGIN_PASS`,
+2. récupère le token Bearer IA via `ia.francestudent.org/api/auth/api-token`,
+3. appelle `GET https://api.francestudent.org/files`,
+4. renvoie directement la réponse de France Student.
+
+**Exemple avec curl** :
+
+```bash
+curl http://127.0.0.1:3000/api/files
+```
+
+---
+
+### `POST /api/files/upload`
+
+Uploader un fichier vers France Student. Le body multipart est transmis tel quel à `POST https://api.francestudent.org/files/upload` avec le token Bearer IA.
+
+**Requête** : `multipart/form-data` avec un champ `file`.
+
+**Exemple avec curl** :
+
+```bash
+curl -X POST http://127.0.0.1:3000/api/files/upload \
+  -F "file=@./image.png"
+```
+
+**Erreurs possibles** :
+- `400` si le body n'est pas en `multipart/form-data` ou s'il est vide.
+- `502` si l'authentification France Student échoue ou si le token Bearer IA ne peut pas être récupéré.
+- `500` si une erreur interne survient.
+
 ## Variables d'environnement
 
 Créer un fichier `.env` à la racine :
@@ -176,8 +216,9 @@ IA_URL=https://ia.francestudent.org
 1. **Authentification** : HTTP POST → `my.francestudent.org/login` (CSRF + credentials)
 2. **Session IA** : GET `ia.francestudent.org/login` + OAuth authorize flow
 3. **Agents** : Échange cookies IA → Bearer token → GET `/chats/agents`
-4. **Chat** : Échange cookies IA → Bearer token → POST `/chats/stream` (SSE)
-5. **Cache** : Sessions valides en cache mémoire pendant 15 minutes
+4. **Fichiers** : Échange cookies IA → Bearer token → GET `/files` ou POST multipart `/files/upload`
+5. **Chat** : Échange cookies IA → Bearer token → POST `/chats/stream` (SSE)
+6. **Cache** : Sessions valides en cache mémoire pendant 15 minutes
 
 ## Dépannage
 

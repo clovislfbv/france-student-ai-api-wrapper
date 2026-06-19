@@ -2,6 +2,7 @@ const http = require('http');
 const { authenticateSession } = require('./loginService');
 const { handleChatRequest } = require('./chatService');
 const { handleAgentsRequest } = require('./agentsService');
+const { handleFilesRequest, handleFileUploadRequest } = require('./filesService');
 
 function sendJson(res, statusCode, payload) {
   const body = JSON.stringify(payload, null, 2);
@@ -14,14 +15,14 @@ function sendJson(res, statusCode, payload) {
 
 function readRequestBody(req) {
   return new Promise((resolve, reject) => {
-    let raw = '';
+    const chunks = [];
 
     req.on('data', (chunk) => {
-      raw += chunk;
+      chunks.push(chunk);
     });
 
     req.on('end', () => {
-      resolve(raw);
+      resolve(Buffer.concat(chunks));
     });
 
     req.on('error', reject);
@@ -33,11 +34,13 @@ function parseLoginPayload(rawBody, contentType = '') {
     return {};
   }
 
+  const body = Buffer.isBuffer(rawBody) ? rawBody.toString('utf8') : rawBody;
+
   if (contentType.includes('application/json')) {
-    return JSON.parse(rawBody);
+    return JSON.parse(body);
   }
 
-  const params = new URLSearchParams(rawBody);
+  const params = new URLSearchParams(body);
   return {
     username: params.get('username') || undefined,
     password: params.get('password') || undefined,
@@ -87,13 +90,24 @@ function createServer() {
 
     if (requestUrl.pathname === '/api/chat' && req.method === 'POST') {
       const rawBody = await readRequestBody(req);
-      const payload = rawBody ? JSON.parse(rawBody) : {};
+      const payload = rawBody.length ? JSON.parse(rawBody.toString('utf8')) : {};
       await handleChatRequest(payload, res);
       return;
     }
 
     if (requestUrl.pathname === '/api/agents' && req.method === 'GET') {
       await handleAgentsRequest(res);
+      return;
+    }
+
+    if (requestUrl.pathname === '/api/files' && req.method === 'GET') {
+      await handleFilesRequest(res);
+      return;
+    }
+
+    if (requestUrl.pathname === '/api/files/upload' && req.method === 'POST') {
+      const rawBody = await readRequestBody(req);
+      await handleFileUploadRequest(req, res, rawBody);
       return;
     }
 
