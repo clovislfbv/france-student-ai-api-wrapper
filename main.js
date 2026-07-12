@@ -3,6 +3,7 @@ const { authenticateSession } = require('./loginService');
 const { handleChatRequest } = require('./chatService');
 const { handleAgentsRequest } = require('./agentsService');
 const { handleFilesRequest, handleFileUploadRequest } = require('./filesService');
+const { handleOpenAiChatCompletionsRequest, handleOpenAiModelsRequest } = require('./openaiCompatService');
 
 function sendJson(res, statusCode, payload) {
   const body = JSON.stringify(payload, null, 2);
@@ -92,6 +93,18 @@ function createServer() {
       const rawBody = await readRequestBody(req);
       const payload = rawBody.length ? JSON.parse(rawBody.toString('utf8')) : {};
       await handleChatRequest(payload, res);
+      return;
+    }
+
+    if ((requestUrl.pathname === '/v1/chat/completions' || requestUrl.pathname === '/chat/completions') && req.method === 'POST') {
+      const rawBody = await readRequestBody(req);
+      const payload = rawBody.length ? JSON.parse(rawBody.toString('utf8')) : {};
+      await handleOpenAiChatCompletionsRequest(payload, res);
+      return;
+    }
+
+    if ((requestUrl.pathname === '/v1/models' || requestUrl.pathname === '/models') && req.method === 'GET') {
+      await handleOpenAiModelsRequest(res);
       return;
     }
 

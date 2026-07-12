@@ -2,11 +2,14 @@
 
 Wrapper Node.js pour automatiser l'authentification, le chat, la gestion des fichiers et la récupération des modèles/agents disponibles avec l'IA France Student via HTTP.
 
+Le projet expose aussi une API **OpenAI compatible** utilisable par Cline via `/v1/models` et `/v1/chat/completions`.
+
 ## Structure du projet
-- [main.js](main.js) : serveur HTTP exposant les endpoints `/api/login`, `/api/chat`, `/api/agents`, `/api/files` et `/api/files/upload`.
+- [main.js](main.js) : serveur HTTP exposant les endpoints `/api/login`, `/api/chat`, `/api/agents`, `/api/files`, `/api/files/upload`, `/v1/models` et `/v1/chat/completions`.
 - [loginService.js](loginService.js) : module d'authentification HTTP-only (pas de Playwright).
 - [chatService.js](chatService.js) : module de chat IA et récupération du token Bearer IA.
 - [agentsService.js](agentsService.js) : module de récupération des modèles/agents disponibles via `GET /chats/agents` France Student.
+- [openaiCompatService.js](openaiCompatService.js) : couche de compatibilité OpenAI pour Cline et autres clients compatibles.
 - [filesService.js](filesService.js) : module de listing et upload de fichiers via l'API France Student.
 - [package.json](package.json) : dépendances du projet (aucune actuellement).
 - `.env` : variables d'environnement (credentials, URLs).
@@ -40,6 +43,92 @@ node main.js
 Le serveur écoute par défaut sur `http://127.0.0.1:3000`.
 
 ## Endpoints
+
+### Compatibilité OpenAI / Cline
+
+Configurer Cline avec un fournisseur **OpenAI Compatible** :
+
+- **Base URL** : `http://127.0.0.1:3000/v1`
+- **API Key** : n'importe quelle valeur non vide, par exemple `local-france-student` (elle n'est pas vérifiée par le wrapper)
+- **Model ID** : un ID d'agent France Student, par exemple `101`, ou un modèle retourné par `GET /v1/models`
+
+> Les identifiants France Student doivent être présents dans `.env` (`LOGIN_USER` / `LOGIN_PASS`) ou déjà mémorisés via `/api/login`.
+
+#### `GET /v1/models`
+
+Retourne les agents France Student au format OpenAI :
+
+```bash
+curl http://127.0.0.1:3000/v1/models \
+  -H "Authorization: Bearer local-france-student"
+```
+
+Réponse :
+
+```json
+{
+  "object": "list",
+  "data": [
+    {
+      "id": "101",
+      "object": "model",
+      "created": 0,
+      "owned_by": "france-student"
+    }
+  ]
+}
+```
+
+#### `POST /v1/chat/completions`
+
+Endpoint principal consommé par Cline.
+
+Requête non-streaming :
+
+```bash
+curl -X POST http://127.0.0.1:3000/v1/chat/completions \
+  -H "Authorization: Bearer local-france-student" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "101",
+    "messages": [
+      {"role": "user", "content": "Bonjour, réponds en une phrase."}
+    ],
+    "stream": false
+  }'
+```
+
+Réponse :
+
+```json
+{
+  "id": "chatcmpl-...",
+  "object": "chat.completion",
+  "created": 0,
+  "model": "101",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "..."
+      },
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 0,
+    "completion_tokens": 0,
+    "total_tokens": 0
+  }
+}
+```
+
+Le mode streaming OpenAI est aussi supporté (`"stream": true`) et renvoie des événements SSE `chat.completion.chunk` terminés par `data: [DONE]`.
+
+Alias également disponibles : `/models` et `/chat/completions`.
+
+---
 
 ### `POST /api/login`
 
@@ -209,6 +298,7 @@ LOGIN_USER=user@example.com
 LOGIN_PASS=password
 PORT=3000
 IA_URL=https://ia.francestudent.org
+OPENAI_DEFAULT_MODEL=101
 ```
 
 ## Fonctionnement interne
@@ -218,7 +308,8 @@ IA_URL=https://ia.francestudent.org
 3. **Agents** : Échange cookies IA → Bearer token → GET `/chats/agents`
 4. **Fichiers** : Échange cookies IA → Bearer token → GET `/files` ou POST multipart `/files/upload`
 5. **Chat** : Échange cookies IA → Bearer token → POST `/chats/stream` (SSE)
-6. **Cache** : Sessions valides en cache mémoire pendant 15 minutes
+6. **OpenAI compatible** : conversion `messages[]` → prompt France Student, puis conversion de la réponse en `chat.completion` ou `chat.completion.chunk`
+7. **Cache** : Sessions valides en cache mémoire pendant 15 minutes
 
 ## Dépannage
 
@@ -228,6 +319,7 @@ IA_URL=https://ia.francestudent.org
 | `502 Bad Gateway` | Token Bearer introuvable | Vérifier la connexion à `ia.francestudent.org` |
 | `400 Bad Request` | Paramètres manquants | Vérifier `message` et `chatId` (si `newChat: false`) |
 | `500 Internal Server Error` sur `/api/agents` | Réponse agents invalide ou erreur interne | Vérifier la disponibilité de `api.francestudent.org/chats/agents` |
+| Erreur Cline `No models found` | Authentification France Student ou récupération agents impossible | Vérifier `.env`, puis tester `curl http://127.0.0.1:3000/v1/models` |
 
 ## Architecture
 
@@ -235,6 +327,7 @@ IA_URL=https://ia.francestudent.org
 - **HTTP-only** : automatisation complète des flux d'authentification et chat via REST
 - **Cache in-memory** : réduit les appels d'authentification répétés
 - **SSE streaming** : réponses de l'IA streamées en temps réel
+- **OpenAI compatible** : endpoints `/v1/models` et `/v1/chat/completions` pour Cline
 
 ## Prochaines étapes
 

@@ -69,6 +69,176 @@ function buildChatRequestBody(payload, message, isNewChat = true) {
   });
 }
 
+function extractTextFromCompletedData(data) {
+  if (!data) {
+    return '';
+  }
+
+  if (typeof data === 'string') {
+    return data;
+  }
+
+  const candidates = [
+    data.message && data.message.content,
+    data.content,
+    data.text,
+    data.output_text,
+    data.response,
+    data.answer,
+  ];
+
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.length) {
+      return candidate;
+    }
+  }
+
+  if (Array.isArray(data.content)) {
+    return data.content.map((item) => item && (item.text || item.content || '')).join('');
+  }
+
+  return '';
+}
+
+function collectChatCompletion(streamUrl, streamBody, bearer) {
+  return new Promise((resolve, reject) => {
+    const r = https.request(streamUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + bearer,
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(streamBody),
+        'Accept': 'text/event-stream',
+        'User-Agent': 'node',
+      },
+    }, (resp) => {
+      let buffer = '';
+      let lastCompletedData = null;
+      let rawStream = '';
+
+      function considerEvent(eventType, eventData) {
+        if (!eventType || !eventData) {
+          return;
+        }
+
+        let parsedData = null;
+        try {
+          parsedData = JSON.parse(eventData);
+        } catch (e) {
+          parsedData = eventData;
+        }
+
+        const isCompletedEvent = eventType === 'completed'
+          || eventType === 'response.completed'
+          || (parsedData && parsedData.type === 'response.completed');
+
+        if (isCompletedEvent) {
+          lastCompletedData = parsedData;
+        }
+      }
+
+      function parseSseChunk(chunk) {
+        buffer += chunk;
+        const events = buffer.split('\n\n');
+        buffer = events.pop();
+
+        for (const event of events) {
+          if (!event.trim()) {
+            continue;
+          }
+
+          const lines = event.split('\n');
+          let eventType = null;
+          let eventData = null;
+
+          for (const line of lines) {
+            if (line.startsWith('event:')) {
+              eventType = line.slice(6).trim();
+            } else if (line.startsWith('data:')) {
+              eventData = line.slice(5).trim();
+            }
+          }
+
+          considerEvent(eventType, eventData);
+        }
+      }
+
+      resp.setEncoding('utf8');
+      resp.on('data', (chunk) => {
+        rawStream += chunk;
+        parseSseChunk(chunk);
+      });
+      resp.on('end', () => {
+        if (buffer.trim()) {
+          parseSseChunk('\n\n');
+        }
+
+        if (resp.statusCode && resp.statusCode >= 400) {
+          reject(new Error(`France Student chat error ${resp.statusCode}: ${rawStream.slice(0, 500)}`));
+          return;
+        }
+
+        if (!lastCompletedData) {
+          reject(new Error('No completed response received'));
+          return;
+        }
+
+        resolve({
+          text: extractTextFromCompletedData(lastCompletedData),
+          data: lastCompletedData,
+          rawStream,
+        });
+      });
+    });
+
+    r.on('error', reject);
+    r.write(streamBody);
+    r.end();
+  });
+}
+
+async function createFranceStudentChatCompletion(payload) {
+  const credentials = {};
+  if (payload.username && payload.password) {
+    credentials.username = payload.username;
+    credentials.password = payload.password;
+  }
+
+  const session = await authenticateSession(credentials);
+  if (!session || !session.success) {
+    throw new Error('Échec de l\'authentification');
+  }
+
+  const message = payload.message || payload.text || payload.content || '';
+  const newChat = payload.newChat !== undefined ? payload.newChat : true;
+  const chatId = payload.chatId || null;
+
+  if (!message) {
+    const error = new Error('message requis');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  if (!newChat && !chatId) {
+    const error = new Error('chatId requis quand newChat=false');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const iaBase = process.env.IA_URL || 'https://ia.francestudent.org';
+  const bearer = await getIABearerToken(session.finalCookieHeader || '', iaBase);
+  if (!bearer) {
+    throw new Error("Impossible d'obtenir le token Bearer depuis IA");
+  }
+
+  const streamUrl = newChat
+    ? new URL('/chats/stream', 'https://api.francestudent.org')
+    : new URL(`/chats/${chatId}`, 'https://api.francestudent.org');
+  const streamBody = buildChatRequestBody(payload, message, newChat);
+
+  return collectChatCompletion(streamUrl, streamBody, bearer);
+}
+
 function streamChat(streamUrl, streamBody, bearer, res, options = {}) {
   const debugStream = options.debugStream === true;
   const r = https.request(streamUrl, {
@@ -270,6 +440,9 @@ module.exports = {
   getIABearerToken,
   getLlmId,
   buildChatRequestBody,
+  extractTextFromCompletedData,
+  collectChatCompletion,
+  createFranceStudentChatCompletion,
   streamChat,
   handleChatRequest,
 };
