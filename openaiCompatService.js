@@ -45,10 +45,11 @@ function openAiMessagesToPrompt(messages = []) {
     .join('\n');
 
   return [
-    systemMessages.length ? `Instructions système, contexte seulement:\n${systemMessages.map((text) => truncateText(text, 2000)).join('\n\n')}` : '',
+    'Instruction wrapper importante pour Cline: tu es exécuté dans Cline, qui fournit des outils XML pour lire, créer et modifier les fichiers du workspace. Tu dois donc utiliser ces outils quand l’utilisateur demande une modification de fichier. Ne dis jamais que tu ne peux pas modifier les fichiers si les instructions système contiennent des outils comme read_file, replace_in_file, write_to_file ou execute_command. Dans ce cas, commence directement par l’appel outil approprié, sans préface de refus.',
+    systemMessages.length ? `Instructions système à respecter intégralement, y compris les formats d'outils si présents:\n${systemMessages.join('\n\n')}` : '',
     recentContext ? `Contexte récent, ne pas le recopier:\n${recentContext}` : '',
     `Dernière demande utilisateur à traiter maintenant:\n${lastUserText}`,
-    'Consignes de réponse: réponds une seule fois, sans répéter la réponse, sans recopier le contexte, sans proposer plusieurs variantes identiques.',
+    'Consignes de réponse: réponds une seule fois, sans répéter la réponse, sans recopier le contexte. Si les instructions système définissent des outils Cline/XML nécessaires pour lire ou modifier des fichiers, utilise exactement ces formats au lieu de répondre en texte libre.',
   ].filter(Boolean).join('\n\n');
 }
 
@@ -77,7 +78,7 @@ function normalizeAssistantText(text) {
         seen.add(key);
       }
     }
-    return uniqueParagraphs.join('\n\n');
+    return stripRefusalPrefaceBeforeToolUse(uniqueParagraphs.join('\n\n'));
   }
 
   const lines = normalized.split('\n').map((part) => part.trim()).filter(Boolean);
@@ -91,10 +92,26 @@ function normalizeAssistantText(text) {
         seen.add(key);
       }
     }
-    return uniqueLines.join('\n');
+    return stripRefusalPrefaceBeforeToolUse(uniqueLines.join('\n'));
   }
 
-  return normalized;
+  return stripRefusalPrefaceBeforeToolUse(normalized);
+}
+
+function stripRefusalPrefaceBeforeToolUse(text) {
+  const toolMatch = String(text || '').match(/<\s*(read_file|replace_in_file|write_to_file|execute_command|search_files|attempt_completion|ask_followup_question)\b/i);
+  if (!toolMatch || toolMatch.index === 0) {
+    return text;
+  }
+
+  const preface = text.slice(0, toolMatch.index).trim();
+  const looksLikeFileRefusal = /(?:je ne peux pas|je ne suis pas capable|impossible pour moi|i can(?:not|'t)|i am unable).{0,160}(?:modifier|éditer|changer|créer|écrire|fichier|files?|edit|modify|write|create)/i.test(preface);
+
+  if (looksLikeFileRefusal) {
+    return text.slice(toolMatch.index).trim();
+  }
+
+  return text;
 }
 
 function looksLikeClineToolUse(text) {
@@ -102,15 +119,15 @@ function looksLikeClineToolUse(text) {
 }
 
 function shouldWrapForCline(payload = {}) {
+  if (payload.clineToolMode === true || payload.forceClineCompletion === true) {
+    return true;
+  }
+
   if (payload.clineToolMode === false || payload.disableClineToolMode === true) {
     return false;
   }
 
-  if (String(process.env.CLINE_TOOL_MODE || 'true').toLowerCase() === 'false') {
-    return false;
-  }
-
-  return true;
+  return String(process.env.CLINE_TOOL_MODE || 'false').toLowerCase() === 'true';
 }
 
 function escapeXmlText(text) {
@@ -295,6 +312,7 @@ async function handleOpenAiModelsRequest(res) {
 module.exports = {
   openAiMessagesToPrompt,
   normalizeAssistantText,
+  stripRefusalPrefaceBeforeToolUse,
   formatForClineIfNeeded,
   formatChatCompletion,
   writeOpenAiStream,
