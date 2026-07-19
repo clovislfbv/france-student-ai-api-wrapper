@@ -29,16 +29,16 @@ function normalizeModelId(model) {
 function openAiMessagesToPrompt(messages = []) {
   const systemMessages = messages
     .filter((message) => message && message.role === 'system')
-    .map((message) => extractMessageText(message.content))
+    .map((message) => normalizePromptText(extractMessageText(message.content)))
     .filter(Boolean);
 
   const nonSystemMessages = messages.filter((message) => message && message.role !== 'system');
   const lastUserMessage = [...nonSystemMessages].reverse().find((message) => message.role === 'user');
-  const lastUserText = lastUserMessage ? extractMessageText(lastUserMessage.content) : '';
+  const lastUserText = lastUserMessage ? normalizePromptText(extractMessageText(lastUserMessage.content)) : '';
   const recentContext = nonSystemMessages
     .slice(-6, -1)
     .map((message) => {
-      const text = extractMessageText(message.content);
+      const text = normalizePromptText(extractMessageText(message.content));
       return text ? `${message.role}: ${truncateText(text, 1200)}` : '';
     })
     .filter(Boolean)
@@ -48,6 +48,7 @@ function openAiMessagesToPrompt(messages = []) {
     'Instruction wrapper importante pour Cline: tu es exécuté dans Cline, qui fournit des outils XML pour lire, créer et modifier les fichiers du workspace. Tu dois donc utiliser ces outils quand l’utilisateur demande une modification de fichier. Ne dis jamais que tu ne peux pas modifier les fichiers si les instructions système contiennent des outils comme read_file, replace_in_file, write_to_file ou execute_command. Dans ce cas, commence directement par l’appel outil approprié, sans préface de refus.',
     'Garde-fou anti-boucle pour les modifications de fichiers: avant de modifier un fichier, lis son contenu actuel si tu ne l’as pas déjà fait dans ce tour. N’applique jamais deux fois exactement la même modification au même fichier. Si une modification demandée est déjà présente, considère cette partie comme terminée et passe à la vérification ou à attempt_completion. Après un appel replace_in_file ou write_to_file réussi pour un fichier, ne réédite ce même fichier que si une vérification montre explicitement qu’il reste un changement différent à faire.',
     'Quand tu ajoutes une feature à un projet: établis mentalement une liste finie d’étapes, modifie chaque zone une seule fois, vérifie le résultat, puis termine. Si tu détectes que tu t’apprêtes à répéter le même appel outil, le même diff, ou la même explication, arrête la boucle et réponds avec attempt_completion en expliquant ce qui a été fait ou ce qui bloque.',
+    'Commandes shell dans Cline: dans les paramètres <command>, écris toujours les opérateurs shell en texte brut, jamais en entités HTML. Utilise donc &&, ||, >, <, 2>/dev/null, guillemets simples/doubles normaux. Si tu vois une commande contenant la séquence HTML esperluette-amp-point-virgule, remplace-la par une esperluette simple avant de répondre.',
     systemMessages.length ? `Instructions système à respecter intégralement, y compris les formats d'outils si présents:\n${systemMessages.join('\n\n')}` : '',
     recentContext ? `Contexte récent, ne pas le recopier:\n${recentContext}` : '',
     `Dernière demande utilisateur à traiter maintenant:\n${lastUserText}`,
@@ -63,8 +64,12 @@ function truncateText(text, maxLength) {
   return `${text.slice(0, maxLength)}…`;
 }
 
+function normalizePromptText(text) {
+  return normalizeShellHtmlEntities(text).replace(/\r\n/g, '\n');
+}
+
 function normalizeAssistantText(text) {
-  const normalized = String(text || '').replace(/\r\n/g, '\n').trim();
+  const normalized = normalizePromptText(text).trim();
   if (!normalized) {
     return '';
   }
@@ -172,14 +177,71 @@ function escapeXmlTextPreservingEntities(text) {
     .replace(/>/g, '&gt;');
 }
 
+function normalizeShellHtmlEntities(text) {
+  const namedEntities = {
+    amp: '&',
+    lt: '<',
+    gt: '>',
+    quot: '"',
+    apos: "'",
+    sol: '/',
+    vert: '|',
+    nvgt: '>',
+    nvlt: '<',
+    dollar: '$',
+    grave: '`',
+    lpar: '(',
+    rpar: ')',
+    lbrack: '[',
+    rbrack: ']',
+    lcub: '{',
+    rcub: '}',
+    num: '#',
+    percnt: '%',
+    ast: '*',
+    plus: '+',
+    comma: ',',
+    period: '.',
+    colon: ':',
+    semi: ';',
+    equals: '=',
+    quest: '?',
+    commat: '@',
+    bsol: '\\',
+    Hat: '^',
+    lowbar: '_',
+    tilde: '~',
+    excl: '!',
+  };
+
+  return String(text || '').replace(/&(#\d+|#x[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]+);/g, (entity, code) => {
+    if (code.startsWith('#x') || code.startsWith('#X')) {
+      const codePoint = Number.parseInt(code.slice(2), 16);
+      return Number.isFinite(codePoint) ? String.fromCodePoint(codePoint) : entity;
+    }
+
+    if (code.startsWith('#')) {
+      const codePoint = Number.parseInt(code.slice(1), 10);
+      return Number.isFinite(codePoint) ? String.fromCodePoint(codePoint) : entity;
+    }
+
+    return Object.prototype.hasOwnProperty.call(namedEntities, code) ? namedEntities[code] : entity;
+  });
+}
+
 function escapeClineToolParameterText(text) {
   const toolNames = 'attempt_completion|ask_followup_question|read_file|execute_command|write_to_file|replace_in_file|search_files';
   const toolCallPattern = new RegExp(`(<\\s*(${toolNames})\\b[^>]*>)([\\s\\S]*?)(<\\s*\\/\\s*\\2\\s*>)`, 'gi');
   const parameterPattern = /(<\s*([a-zA-Z_][\w-]*)\s*>)([\s\S]*?)(<\s*\/\s*\2\s*>)/g;
 
   return String(text || '').replace(toolCallPattern, (toolCall, openingTag, _toolName, innerContent, closingTag) => {
-    const escapedInnerContent = innerContent.replace(parameterPattern, (parameter, parameterOpeningTag, _parameterName, parameterText, parameterClosingTag) => {
-      return `${parameterOpeningTag}${escapeXmlTextPreservingEntities(parameterText)}${parameterClosingTag}`;
+    const escapedInnerContent = innerContent.replace(parameterPattern, (parameter, parameterOpeningTag, parameterName, parameterText, parameterClosingTag) => {
+      const normalizedParameterText = normalizeShellHtmlEntities(parameterText);
+      const escapedParameterText = parameterName === 'command'
+        ? normalizedParameterText
+        : escapeXmlText(normalizedParameterText);
+
+      return `${parameterOpeningTag}${escapedParameterText}${parameterClosingTag}`;
     });
 
     return `${openingTag}${escapedInnerContent}${closingTag}`;
@@ -296,7 +358,7 @@ function writeOpenAiStream(res, { id, model, text, payload = {} }) {
 async function handleOpenAiChatCompletionsRequest(payload, res) {
   try {
     const model = normalizeModelId(payload.model);
-    const prompt = payload.prompt || openAiMessagesToPrompt(payload.messages || []);
+    const prompt = payload.prompt ? normalizePromptText(payload.prompt) : openAiMessagesToPrompt(payload.messages || []);
 
     if (!prompt) {
       sendOpenAiError(res, 400, 'messages is required', 'invalid_request_error');
@@ -364,9 +426,11 @@ async function handleOpenAiModelsRequest(res) {
 
 module.exports = {
   openAiMessagesToPrompt,
+  normalizePromptText,
   normalizeAssistantText,
   dedupeConsecutiveIdenticalToolCalls,
   stripRefusalPrefaceBeforeToolUse,
+  normalizeShellHtmlEntities,
   escapeXmlTextPreservingEntities,
   escapeClineToolParameterText,
   formatForClineIfNeeded,
