@@ -46,10 +46,12 @@ function openAiMessagesToPrompt(messages = []) {
 
   return [
     'Instruction wrapper importante pour Cline: tu es exécuté dans Cline, qui fournit des outils XML pour lire, créer et modifier les fichiers du workspace. Tu dois donc utiliser ces outils quand l’utilisateur demande une modification de fichier. Ne dis jamais que tu ne peux pas modifier les fichiers si les instructions système contiennent des outils comme read_file, replace_in_file, write_to_file ou execute_command. Dans ce cas, commence directement par l’appel outil approprié, sans préface de refus.',
+    'Garde-fou anti-boucle pour les modifications de fichiers: avant de modifier un fichier, lis son contenu actuel si tu ne l’as pas déjà fait dans ce tour. N’applique jamais deux fois exactement la même modification au même fichier. Si une modification demandée est déjà présente, considère cette partie comme terminée et passe à la vérification ou à attempt_completion. Après un appel replace_in_file ou write_to_file réussi pour un fichier, ne réédite ce même fichier que si une vérification montre explicitement qu’il reste un changement différent à faire.',
+    'Quand tu ajoutes une feature à un projet: établis mentalement une liste finie d’étapes, modifie chaque zone une seule fois, vérifie le résultat, puis termine. Si tu détectes que tu t’apprêtes à répéter le même appel outil, le même diff, ou la même explication, arrête la boucle et réponds avec attempt_completion en expliquant ce qui a été fait ou ce qui bloque.',
     systemMessages.length ? `Instructions système à respecter intégralement, y compris les formats d'outils si présents:\n${systemMessages.join('\n\n')}` : '',
     recentContext ? `Contexte récent, ne pas le recopier:\n${recentContext}` : '',
     `Dernière demande utilisateur à traiter maintenant:\n${lastUserText}`,
-    'Consignes de réponse: réponds une seule fois, sans répéter la réponse, sans recopier le contexte. Si les instructions système définissent des outils Cline/XML nécessaires pour lire ou modifier des fichiers, utilise exactement ces formats au lieu de répondre en texte libre.',
+    'Consignes de réponse: réponds une seule fois, sans répéter la réponse, sans recopier le contexte, sans émettre plusieurs appels outils identiques. Si les instructions système définissent des outils Cline/XML nécessaires pour lire ou modifier des fichiers, utilise exactement ces formats au lieu de répondre en texte libre.',
   ].filter(Boolean).join('\n\n');
 }
 
@@ -67,7 +69,9 @@ function normalizeAssistantText(text) {
     return '';
   }
 
-  const paragraphs = normalized.split(/\n{2,}/).map((part) => part.trim()).filter(Boolean);
+  const withoutRepeatedToolCalls = dedupeConsecutiveIdenticalToolCalls(normalized);
+
+  const paragraphs = withoutRepeatedToolCalls.split(/\n{2,}/).map((part) => part.trim()).filter(Boolean);
   if (paragraphs.length > 1) {
     const uniqueParagraphs = [];
     const seen = new Set();
@@ -81,7 +85,7 @@ function normalizeAssistantText(text) {
     return stripRefusalPrefaceBeforeToolUse(uniqueParagraphs.join('\n\n'));
   }
 
-  const lines = normalized.split('\n').map((part) => part.trim()).filter(Boolean);
+  const lines = withoutRepeatedToolCalls.split('\n').map((part) => part.trim()).filter(Boolean);
   if (lines.length > 1) {
     const uniqueLines = [];
     const seen = new Set();
@@ -95,7 +99,31 @@ function normalizeAssistantText(text) {
     return stripRefusalPrefaceBeforeToolUse(uniqueLines.join('\n'));
   }
 
-  return stripRefusalPrefaceBeforeToolUse(normalized);
+  return stripRefusalPrefaceBeforeToolUse(withoutRepeatedToolCalls);
+}
+
+function dedupeConsecutiveIdenticalToolCalls(text) {
+  const source = String(text || '');
+  const toolCallPattern = /<\s*(attempt_completion|ask_followup_question|read_file|execute_command|write_to_file|replace_in_file|search_files)\b[\s\S]*?<\/\s*\1\s*>/gi;
+  let result = '';
+  let lastIndex = 0;
+  let previousToolCallKey = null;
+  let match;
+
+  while ((match = toolCallPattern.exec(source)) !== null) {
+    const separator = source.slice(lastIndex, match.index);
+    const toolCall = match[0];
+    const toolCallKey = toolCall.toLowerCase().replace(/\s+/g, ' ').trim();
+
+    if (toolCallKey !== previousToolCallKey) {
+      result += separator + toolCall;
+      previousToolCallKey = toolCallKey;
+    }
+
+    lastIndex = match.index + toolCall.length;
+  }
+
+  return result + source.slice(lastIndex);
 }
 
 function stripRefusalPrefaceBeforeToolUse(text) {
@@ -137,9 +165,34 @@ function escapeXmlText(text) {
     .replace(/>/g, '&gt;');
 }
 
+function escapeXmlTextPreservingEntities(text) {
+  return String(text || '')
+    .replace(/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function escapeClineToolParameterText(text) {
+  const toolNames = 'attempt_completion|ask_followup_question|read_file|execute_command|write_to_file|replace_in_file|search_files';
+  const toolCallPattern = new RegExp(`(<\\s*(${toolNames})\\b[^>]*>)([\\s\\S]*?)(<\\s*\\/\\s*\\2\\s*>)`, 'gi');
+  const parameterPattern = /(<\s*([a-zA-Z_][\w-]*)\s*>)([\s\S]*?)(<\s*\/\s*\2\s*>)/g;
+
+  return String(text || '').replace(toolCallPattern, (toolCall, openingTag, _toolName, innerContent, closingTag) => {
+    const escapedInnerContent = innerContent.replace(parameterPattern, (parameter, parameterOpeningTag, _parameterName, parameterText, parameterClosingTag) => {
+      return `${parameterOpeningTag}${escapeXmlTextPreservingEntities(parameterText)}${parameterClosingTag}`;
+    });
+
+    return `${openingTag}${escapedInnerContent}${closingTag}`;
+  });
+}
+
 function formatForClineIfNeeded(text, payload = {}) {
   const normalizedText = normalizeAssistantText(text);
-  if (!shouldWrapForCline(payload) || looksLikeClineToolUse(normalizedText)) {
+  if (looksLikeClineToolUse(normalizedText)) {
+    return escapeClineToolParameterText(normalizedText);
+  }
+
+  if (!shouldWrapForCline(payload)) {
     return normalizedText;
   }
 
@@ -312,7 +365,10 @@ async function handleOpenAiModelsRequest(res) {
 module.exports = {
   openAiMessagesToPrompt,
   normalizeAssistantText,
+  dedupeConsecutiveIdenticalToolCalls,
   stripRefusalPrefaceBeforeToolUse,
+  escapeXmlTextPreservingEntities,
+  escapeClineToolParameterText,
   formatForClineIfNeeded,
   formatChatCompletion,
   writeOpenAiStream,
