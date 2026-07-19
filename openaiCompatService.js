@@ -76,7 +76,7 @@ function normalizeAssistantText(text) {
 
   const withoutRepeatedToolCalls = dedupeConsecutiveIdenticalToolCalls(normalized);
 
-  const paragraphs = withoutRepeatedToolCalls.split(/\n{2,}/).map((part) => part.trim()).filter(Boolean);
+  const paragraphs = withoutRepeatedToolCalls.split(/\n{2,}/).map(trimBlankLines).filter((part) => part.length > 0);
   if (paragraphs.length > 1) {
     const uniqueParagraphs = [];
     const seen = new Set();
@@ -90,12 +90,12 @@ function normalizeAssistantText(text) {
     return stripRefusalPrefaceBeforeToolUse(uniqueParagraphs.join('\n\n'));
   }
 
-  const lines = withoutRepeatedToolCalls.split('\n').map((part) => part.trim()).filter(Boolean);
+  const lines = withoutRepeatedToolCalls.split('\n').map(trimTrailingWhitespace).filter((line) => line.length > 0);
   if (lines.length > 1) {
     const uniqueLines = [];
     const seen = new Set();
     for (const line of lines) {
-      const key = line.toLowerCase().replace(/\s+/g, ' ');
+      const key = line.trim().toLowerCase().replace(/\s+/g, ' ');
       if (!seen.has(key)) {
         uniqueLines.push(line);
         seen.add(key);
@@ -105,6 +105,17 @@ function normalizeAssistantText(text) {
   }
 
   return stripRefusalPrefaceBeforeToolUse(withoutRepeatedToolCalls);
+}
+
+function trimBlankLines(text) {
+  return String(text || '')
+    .replace(/^(?:[ \t]*\n)+/, '')
+    .replace(/(?:\n[ \t]*)+$/, '')
+    .replace(/[ \t]+$/gm, '');
+}
+
+function trimTrailingWhitespace(text) {
+  return String(text || '').replace(/[ \t]+$/, '');
 }
 
 function dedupeConsecutiveIdenticalToolCalls(text) {
