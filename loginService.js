@@ -373,6 +373,63 @@ async function clickAuthButtons(url, myCookies = '', iaCookies = '') {
     });
   }
 
+  // The current IA login page uses Auth.js and no longer renders an HTML
+  // form. Reproduce signIn('whmcs') from the browser: obtain a CSRF token,
+  // start the OAuth flow, then follow the authorization/callback redirects.
+  if (!continueForm && currentPage.url.includes('/login')) {
+    const iaOrigin = new URL(url).origin;
+    const csrfResponse = await requestPage(`${iaOrigin}/api/auth/csrf`, {
+      headers: { Accept: 'application/json' },
+      cookieJar,
+    });
+
+    if (csrfResponse.statusCode !== 200) {
+      throw new Error(`Auth.js CSRF endpoint returned HTTP ${csrfResponse.statusCode}`);
+    }
+
+    let csrfToken;
+    try {
+      csrfToken = JSON.parse(csrfResponse.body).csrfToken;
+    } catch (error) {
+      throw new Error('Réponse JSON invalide depuis Auth.js /csrf');
+    }
+
+    if (!csrfToken) {
+      throw new Error('Token CSRF Auth.js introuvable');
+    }
+
+    const callbackUrl = `${iaOrigin}/`;
+    const signInBody = new URLSearchParams({ csrfToken, callbackUrl }).toString();
+    const signInResponse = await requestPage(`${iaOrigin}/api/auth/signin/whmcs`, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'Content-Length': Buffer.byteLength(signInBody),
+        'X-Auth-Return-Redirect': '1',
+      },
+      body: signInBody,
+      cookieJar,
+    });
+
+    let authorizationUrl;
+    try {
+      authorizationUrl = JSON.parse(signInResponse.body).url;
+    } catch (error) {
+      throw new Error('Réponse JSON invalide depuis Auth.js /signin/whmcs');
+    }
+
+    if (signInResponse.statusCode >= 400 || !authorizationUrl) {
+      throw new Error(`Impossible de démarrer OAuth WHMCS (HTTP ${signInResponse.statusCode})`);
+    }
+
+    currentPage = await requestPage(authorizationUrl, {
+      cookieJar,
+      followRedirects: true,
+      maxRedirects: 10,
+    });
+  }
+
   return {
     url: currentPage.url,
     title: currentPage.title,
