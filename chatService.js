@@ -63,6 +63,7 @@ function buildChatRequestBody(payload, message, isNewChat = true) {
 
   return JSON.stringify({
     content: message,
+    agentId: getLlmId(payload),
     enableCanvas: payload.enableCanvas !== undefined ? payload.enableCanvas : false,
     enableWebSearch: true,
     images: payload.images || [],
@@ -241,6 +242,40 @@ async function createFranceStudentChatCompletion(payload) {
 
 function streamChat(streamUrl, streamBody, bearer, res, options = {}) {
   const debugStream = options.debugStream === true;
+  if (!debugStream) {
+    const r = https.request(streamUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + bearer,
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(streamBody),
+        Accept: 'text/event-stream',
+        'User-Agent': 'node',
+      },
+    }, (resp) => {
+      console.info(`France Student chat stream: ${resp.statusCode} ${streamUrl.pathname}`);
+      res.writeHead(resp.statusCode || 200, {
+        'Content-Type': resp.statusCode >= 400 ? 'text/plain; charset=utf-8' : 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      });
+      // Preserve all native France Student events and their timing.
+      resp.pipe(res);
+    });
+
+    r.on('error', (error) => {
+      if (!res.headersSent) {
+        res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: error.message }));
+      } else {
+        res.end();
+      }
+    });
+    r.end(streamBody);
+    return;
+  }
+
   const r = https.request(streamUrl, {
     method: 'POST',
     headers: {
