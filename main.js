@@ -5,8 +5,6 @@ const { handleAgentsRequest } = require('./agentsService');
 const { handleFilesRequest, handleFileUploadRequest } = require('./filesService');
 const { handleChatDetailsRequest } = require('./chatDetailsService');
 const { handleOpenAiChatCompletionsRequest, handleOpenAiModelsRequest } = require('./openaiCompatService');
-const { issueApiKey, isApiKeyValid, extractApiKey } = require('./apiKeyService');
-const { handleAnthropicMessagesRequest } = require('./anthropicCompatService');
 
 function sendJson(res, statusCode, payload) {
   const body = JSON.stringify(payload, null, 2);
@@ -78,42 +76,15 @@ function createServer() {
           username: payload.username,
           password: payload.password,
         });
-        const key = result.success ? issueApiKey() : null;
-        sendJson(res, result.success ? 200 : 401, {
+        sendJson(res, 200, {
           ok: result.success,
           connected: result.success,
-          ...(key ? {
-            apiKey: key.apiKey,
-            expiresAt: new Date(key.expiresAt).toISOString(),
-          } : {}),
         });
       } catch (error) {
         sendJson(res, 500, {
           ok: false,
           connected: false,
           error: error.message,
-        });
-      }
-      return;
-    }
-
-    if (requestUrl.pathname === '/v1/messages' && req.method === 'POST') {
-      if (!isApiKeyValid(extractApiKey(req.headers))) {
-        sendJson(res, 401, {
-          type: 'error',
-          error: { type: 'authentication_error', message: 'Clé API absente, invalide ou expirée' },
-        });
-        return;
-      }
-
-      try {
-        const rawBody = await readRequestBody(req);
-        const payload = rawBody.length ? JSON.parse(rawBody.toString('utf8')) : {};
-        await handleAnthropicMessagesRequest(payload, res);
-      } catch (error) {
-        sendJson(res, 400, {
-          type: 'error',
-          error: { type: 'invalid_request_error', message: error.message },
         });
       }
       return;
