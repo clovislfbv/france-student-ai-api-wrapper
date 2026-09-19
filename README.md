@@ -2,13 +2,14 @@
 
 Wrapper Node.js pour automatiser l'authentification, le chat, la gestion des fichiers et la récupération des modèles/agents disponibles avec l'IA France Student via HTTP.
 
-Le projet expose aussi une API **OpenAI compatible** utilisable par Cline via `/v1/models` et `/v1/chat/completions`.
+Le projet expose aussi une API **OpenAI compatible** utilisable par Cline via `/v1/models` et `/v1/chat/completions`, ainsi qu'une façade **Anthropic compatible** pour Claude Code via `/v1/messages`.
 
 ## Structure du projet
 - [main.js](main.js) : serveur HTTP exposant les endpoints `/api/login`, `/api/chat`, `/api/agents`, `/api/files`, `/api/files/upload`, `/v1/models` et `/v1/chat/completions`.
 - [loginService.js](loginService.js) : module d'authentification HTTP-only (pas de Playwright).
 - [chatService.js](chatService.js) : module de chat IA et récupération du token Bearer IA.
-- [agentsService.js](agentsService.js) : module de récupération des modèles/agents disponibles via `GET /chats/agents` France Student.
+ - [agentsService.js](agentsService.js) : module de récupération des modèles/agents disponibles via `GET /chats/agents` France Student.
+ - [chatDetailsService.js](chatDetailsService.js) : module de récupération brute d'une conversation via `GET /chats/:chatId`.
 - [openaiCompatService.js](openaiCompatService.js) : couche de compatibilité OpenAI pour Cline et autres clients compatibles.
 - [filesService.js](filesService.js) : module de listing et upload de fichiers via l'API France Student.
 - [package.json](package.json) : dépendances du projet (aucune actuellement).
@@ -21,7 +22,7 @@ Le projet expose aussi une API **OpenAI compatible** utilisable par Cline via `/
 - `/api/login` est utile pour vérifier le statut de connexion, mais il n'est pas obligatoire avant `/api/chat` ou `/api/agents`.
 
 ## Prérequis
-- Node.js (version 14+)
+- Node.js (version 18+)
 - Identifiants France Student valides
 
 ## Installation & démarrage
@@ -43,6 +44,40 @@ node main.js
 Le serveur écoute par défaut sur `http://127.0.0.1:3000`.
 
 ## Endpoints
+
+### Compatibilité Anthropic / Claude Code
+
+1. Démarrer le wrapper puis obtenir une clé locale :
+
+```bash
+curl -X POST http://127.0.0.1:3000/api/login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"user@example.com","password":"password"}'
+```
+
+La réponse contient `apiKey` (préfixe `fs_sk_`) et `expiresAt`. La clé est aléatoire, stockée uniquement en mémoire et expire après 12 heures par défaut. Elle ne contient ni cookie ni token France Student.
+
+2. Configurer Claude Code dans le même terminal :
+
+```bash
+export ANTHROPIC_BASE_URL="http://127.0.0.1:3000"
+export ANTHROPIC_API_KEY="fs_sk_cle_retournee_par_login"
+claude
+```
+
+Le wrapper accepte la clé dans `x-api-key` ou `Authorization: Bearer ...`. `POST /v1/messages` supporte les réponses JSON, le streaming SSE Anthropic, les blocs `tool_result` et une adaptation des appels d'outils. Comme le moteur France Student n'expose pas nativement le protocole d'outils Anthropic, les outils sont décrits dans le prompt et leur fiabilité dépend du modèle sélectionné.
+
+Les outils `Read`, `Bash`, `Edit`, etc. sont exécutés localement par **Claude Code**, jamais par le wrapper ni par France Student. Claude Code doit donc être lancé dans le dossier du projet et ses demandes d’autorisation doivent être acceptées. Si Claude répond qu’il n’a pas accès aux outils alors qu’ils figurent dans la requête, sélectionne un agent France Student qui respecte correctement les sorties JSON structurées ; le wrapper demande au modèle un bloc `tool_use`, mais ne peut pas forcer un modèle qui refuse de suivre ce protocole.
+
+Le wrapper détecte aussi les refus explicites du type « je n’ai pas accès à Read/Bash/Edit » et effectue automatiquement une seconde requête corrective avec la liste exacte des outils transmis par Claude Code. Pour diagnostiquer les sous-agents `Explore`, lance Claude Code avec son mode verbeux et vérifie que leurs requêtes `/v1/messages` contiennent bien un tableau `tools` : un sous-agent qui envoie `tools: []` ne peut pas être corrigé par le wrapper.
+
+Pour changer la durée de validité :
+
+```bash
+API_KEY_TTL_MS=43200000 npm start
+```
+
+---
 
 ### Compatibilité OpenAI / Cline
 
@@ -146,7 +181,9 @@ Vérifier si l'utilisateur est bien connecté.
 ```json
 {
   "ok": true,
-  "connected": true
+  "connected": true,
+  "apiKey": "fs_sk_...",
+  "expiresAt": "2026-07-31T...Z"
 }
 ```
 
@@ -271,6 +308,25 @@ curl http://127.0.0.1:3000/api/files
 
 ---
 
+### `GET /api/chats/:chatId`
+
+Récupérer une conversation existante par son UUID. Cet endpoint reproduit l'appel `GET https://api.francestudent.org/chats/:chatId` : il récupère le Bearer IA à partir de la session du wrapper et retransmet le corps de réponse **sans le parser ni le reformater**, avec le même code HTTP que l'API France Student.
+
+Les cookies de tracking présents dans le curl navigateur ne sont pas requis. Le token Bearer n'est pas envoyé par le client local : il est obtenu depuis la session configurée avec `LOGIN_USER` et `LOGIN_PASS`.
+
+**Exemple avec curl** :
+
+```bash
+curl http://127.0.0.1:3000/api/chats/7a1082eb-6ff8-414e-b886-b06e66b4a3e4
+```
+
+**Erreurs possibles** :
+- `400` si `chatId` n'est pas un UUID valide.
+- `502` si l'authentification France Student ou le Bearer IA échoue.
+- `500` si le proxy local rencontre une erreur réseau.
+
+---
+
 ### `POST /api/files/upload`
 
 Uploader un fichier vers France Student. Le body multipart est transmis tel quel à `POST https://api.francestudent.org/files/upload` avec le token Bearer IA.
@@ -299,6 +355,7 @@ LOGIN_PASS=password
 PORT=3000
 IA_URL=https://ia.francestudent.org
 OPENAI_DEFAULT_MODEL=101
+ANTHROPIC_DEFAULT_MODEL=101
 ```
 
 ## Fonctionnement interne
@@ -306,10 +363,11 @@ OPENAI_DEFAULT_MODEL=101
 1. **Authentification** : HTTP POST → `my.francestudent.org/login` (CSRF + credentials)
 2. **Session IA** : GET `ia.francestudent.org/login` + OAuth authorize flow
 3. **Agents** : Échange cookies IA → Bearer token → GET `/chats/agents`
-4. **Fichiers** : Échange cookies IA → Bearer token → GET `/files` ou POST multipart `/files/upload`
-5. **Chat** : Échange cookies IA → Bearer token → POST `/chats/stream` (SSE)
-6. **OpenAI compatible** : conversion `messages[]` → prompt France Student, puis conversion de la réponse en `chat.completion` ou `chat.completion.chunk`
-7. **Cache** : Sessions valides en cache mémoire pendant 15 minutes
+4. **Conversation** : Échange cookies IA → Bearer token → GET `/chats/:chatId` (réponse brute)
+5. **Fichiers** : Échange cookies IA → Bearer token → GET `/files` ou POST multipart `/files/upload`
+6. **Chat** : Échange cookies IA → Bearer token → POST `/chats/stream` (SSE)
+7. **OpenAI compatible** : conversion `messages[]` → prompt France Student, puis conversion de la réponse en `chat.completion` ou `chat.completion.chunk`
+8. **Cache** : Sessions valides en cache mémoire pendant 15 minutes
 
 ## Dépannage
 

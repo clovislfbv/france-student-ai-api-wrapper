@@ -6,12 +6,12 @@
   "scripts": {
     "start": "node main.js",
     "dev": "node main.js",
-    "test": "echo \"No tests\" && exit 0"
+    "test": "node --test"
   },
   "author": "",
   "license": "MIT",
   "engines": {
-    "node": ">=14"
+    "node": ">=18"
   },
   "dependencies": {}
 }
