@@ -1,23 +1,36 @@
 const https = require('https');
-const { authenticateSession } = require('./loginService');
+const { authenticateSession, loadEnv } = require('./loginService');
 
-async function getIABearerToken(finalCookieHeader, iaBase = 'https://ia.francestudent.org') {
+async function getIABearerToken(finalCookieHeader, iaBase = 'https://ia.francestudent.org', credentials = {}) {
   try {
-    const tokenUrl = new URL('/api/auth/api-token', iaBase);
+    const env = loadEnv();
+    const email = credentials.username
+      || credentials.email
+      || env.LOGIN_USER
+      || env.FRANCE_STUDENT_USER
+      || process.env.LOGIN_USER
+      || process.env.FRANCE_STUDENT_USER;
+    const password = credentials.password
+      || env.LOGIN_PASS
+      || env.FRANCE_STUDENT_PASS
+      || process.env.LOGIN_PASS
+      || process.env.FRANCE_STUDENT_PASS;
+
+    if (!email || !password) {
+      return null;
+    }
+
+    const apiBase = iaBase.replace('ia.francestudent.org', 'api.francestudent.org');
+    const tokenUrl = new URL('/user/login', apiBase);
+    const requestBody = JSON.stringify({ email, password });
     const tokenResp = await new Promise((resolve, reject) => {
       const r = https.request(tokenUrl, {
-        method: 'GET',
+        method: 'POST',
         headers: {
           Accept: '*/*',
-          'Accept-Language': 'fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7',
-          'Cache-Control': 'no-cache',
-          Cookie: finalCookieHeader,
-          Pragma: 'no-cache',
-          Referer: new URL('/', iaBase).href,
-          'Sec-Fetch-Dest': 'empty',
-          'Sec-Fetch-Mode': 'cors',
-          'Sec-Fetch-Site': 'same-origin',
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36',
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(requestBody),
+          'User-Agent': 'Mozilla/5.0',
         },
       }, (resp) => {
         let d = '';
@@ -26,16 +39,16 @@ async function getIABearerToken(finalCookieHeader, iaBase = 'https://ia.francest
         resp.on('end', () => resolve({ statusCode: resp.statusCode, body: d }));
       });
       r.on('error', reject);
+      r.write(requestBody);
       r.end();
     });
 
     if (tokenResp && tokenResp.statusCode === 200) {
       try {
         const j = JSON.parse(tokenResp.body);
-        return j.token || j.apiToken || j.accessToken || j.bearerToken || j.sessionToken || null;
+        return j.token || null;
       } catch (e) {
-        const token = tokenResp.body.trim();
-        return token || null;
+        return null;
       }
     }
     return null;

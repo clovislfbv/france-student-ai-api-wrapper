@@ -562,4 +562,5 @@ async function authenticateSession(credentials = {}, env = loadEnv()) {
 
 module.exports = {
   authenticateSession,
+  loadEnv,
 };
