@@ -51,7 +51,7 @@ Configurer Cline avec un fournisseur **OpenAI Compatible** :
 
 - **Base URL** : `http://127.0.0.1:3000/v1`
 - **API Key** : n'importe quelle valeur non vide, par exemple `local-france-student` (elle n'est pas vérifiée par le wrapper)
-- **Model ID** : un ID d'agent France Student, par exemple `101`, ou un modèle retourné par `GET /v1/models`
+- **Model ID** : un ID d'agent France Student, par exemple `64`, ou un modèle retourné par `GET /v1/models`
 
 > Les identifiants France Student doivent être présents dans `.env` (`LOGIN_USER` / `LOGIN_PASS`) ou déjà mémorisés via `/api/login`.
 
@@ -71,7 +71,7 @@ Réponse :
   "object": "list",
   "data": [
     {
-      "id": "101",
+      "id": "64",
       "object": "model",
       "created": 0,
       "owned_by": "france-student"
@@ -91,7 +91,7 @@ curl -X POST http://127.0.0.1:3000/v1/chat/completions \
   -H "Authorization: Bearer local-france-student" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "101",
+    "model": "64",
     "messages": [
       {"role": "user", "content": "Bonjour, réponds en une phrase."}
     ],
@@ -106,7 +106,7 @@ Réponse :
   "id": "chatcmpl-...",
   "object": "chat.completion",
   "created": 0,
-  "model": "101",
+  "model": "64",
   "choices": [
     {
       "index": 0,
@@ -175,8 +175,8 @@ Envoyer un message à l'IA et recevoir la réponse en SSE.
 {
   "message": "Bonjour, combien font 1 + 1 ?",
   "newChat": true,
-  "llmId": 101,
-  "agentId": 101,
+  "llmId": 64,
+  "agentId": 64,
   "enableCanvas": false,
   "enableWebSearch": false,
   "images": [],
@@ -189,8 +189,8 @@ Envoyer un message à l'IA et recevoir la réponse en SSE.
 - `message` (requis) : question ou instruction pour l'IA
 - `newChat` (booléen, défaut `true`) : créer une nouvelle conversation ou ajouter à une existante
 - `chatId` (string) : UUID de la conversation existante (obligatoire si `newChat: false`)
-- `llmId` (nombre ou string, défaut `101`) : ID du LLM à utiliser pour une nouvelle conversation
-- `agentId` (nombre ou string, défaut `101`) : ancien nom du même paramètre, conservé pour compatibilité. Si `llmId` et `agentId` sont fournis ensemble, `llmId` est prioritaire.
+- `llmId` (nombre ou string, défaut `64`) : ID du LLM à utiliser pour une nouvelle conversation
+- `agentId` (nombre ou string, défaut `64`) : ancien nom du même paramètre, conservé pour compatibilité. Si `llmId` et `agentId` sont fournis ensemble, `llmId` est prioritaire.
 - `enableCanvas`, `enableWebSearch`, `images`, `isIncognito`, `isPrivate` : options avancées
 
 - **Authentification** :
@@ -215,7 +215,7 @@ curl -X POST http://127.0.0.1:3000/api/chat \
 # Nouvelle conversation avec choix du LLM
 curl -X POST http://127.0.0.1:3000/api/chat \
   -H "Content-Type: application/json" \
-  -d '{"message":"Bonjour","llmId":101}'
+  -d '{"message":"Bonjour","llmId":64}'
 
 # Ajouter à une conversation existante
 curl -X POST http://127.0.0.1:3000/api/chat \
@@ -318,7 +318,7 @@ LOGIN_USER=user@example.com
 LOGIN_PASS=password
 PORT=3000
 IA_URL=https://ia.francestudent.org
-OPENAI_DEFAULT_MODEL=101
+OPENAI_DEFAULT_MODEL=64
 ```
 
 ## Fonctionnement interne

@@ -23,7 +23,7 @@ function sendOpenAiError(res, statusCode, message, type = 'server_error') {
 }
 
 function normalizeModelId(model) {
-  return String(model || process.env.OPENAI_DEFAULT_MODEL || process.env.DEFAULT_LLM_ID || 101);
+  return String(model || process.env.OPENAI_DEFAULT_MODEL || process.env.DEFAULT_LLM_ID || 64);
 }
 
 function openAiMessagesToPrompt(messages = []) {
@@ -427,7 +427,7 @@ async function handleOpenAiModelsRequest(res) {
     const source = Array.isArray(agentsResponse.data)
       ? agentsResponse.data
       : (agentsResponse.data && (agentsResponse.data.data || agentsResponse.data.agents || agentsResponse.data.models)) || [];
-    const data = source.length ? source.map(mapAgentToOpenAiModel) : [mapAgentToOpenAiModel({ id: 101 })];
+    const data = source.length ? source.map(mapAgentToOpenAiModel) : [mapAgentToOpenAiModel({ id: 64 })];
 
     sendJson(res, 200, { object: 'list', data });
   } catch (error) {

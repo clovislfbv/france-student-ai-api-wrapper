@@ -244,7 +244,10 @@ function requestPage(url, options = {}) {
 
           requestPage(nextUrl, {
             method: nextMethod,
-            headers: nextMethod === 'GET' ? {} : headers,
+            headers: {
+              ...(nextMethod === 'GET' ? {} : headers),
+              Referer: url,
+            },
             body: nextMethod === 'GET' ? null : body,
             cookieJar,
             followRedirects: true,
@@ -281,13 +284,14 @@ function fetchPage(url, cookies = '') {
   });
 }
 
-function postForm(url, formData, cookies = '') {
+function postForm(url, formData, cookies = '', headers = {}) {
   const body = new URLSearchParams(formData).toString();
   return requestPage(url, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
       'Content-Length': Buffer.byteLength(body),
+      ...headers,
     },
     body,
     cookieJar: createCookieJar(cookies),
@@ -460,7 +464,8 @@ async function authenticateSession(credentials = {}, env = loadEnv()) {
   if (noExplicitCreds && cachedSession && cachedSession.expiresAt > Date.now()) {
     try {
       const validate = await fetchPage(iaUrl, cachedSession.cookieHeader);
-      if (validate && validate.statusCode === 200) {
+      const validatePath = validate ? new URL(validate.url).pathname : '';
+      if (validate && validate.statusCode === 200 && !['/login', '/login/'].includes(validatePath)) {
         return {
           success: true,
           finalCookieHeader: cachedSession.cookieHeader,
@@ -504,9 +509,12 @@ async function authenticateSession(credentials = {}, env = loadEnv()) {
     token: csrfToken,
     username,
     password,
-  }, loginCookies);
+  }, loginCookies, {
+    Origin: new URL(loginUrl).origin,
+    Referer: loginPage.url,
+  });
 
-  const mySessionCookies = buildCookieHeader(loginResponse.headers);
+  const mySessionCookies = loginResponse.cookieHeader;
 
   const iaResponse = await fetchPage(iaUrl);
   const iaCookies = buildCookieHeader(iaResponse.headers);
@@ -525,8 +533,14 @@ async function authenticateSession(credentials = {}, env = loadEnv()) {
   );
   const finalIaResponse = await fetchPage(iaUrl, finalCookies);
 
-  // cache the successful session for subsequent calls
-  if (finalIaResponse && finalIaResponse.statusCode === 200) {
+  const finalPath = finalIaResponse ? new URL(finalIaResponse.url).pathname : '';
+  const authenticated = finalIaResponse
+    && finalIaResponse.statusCode === 200
+    && finalPath !== '/login'
+    && finalPath !== '/login/';
+
+  // Cache only a session that reached the authenticated IA application.
+  if (authenticated) {
     cachedSession = {
       cookieHeader: finalCookies,
       expiresAt: Date.now() + SESSION_TTL,
@@ -534,7 +548,7 @@ async function authenticateSession(credentials = {}, env = loadEnv()) {
   }
 
   return {
-    success: finalIaResponse.statusCode === 200,
+    success: Boolean(authenticated),
     finalCookieHeader: finalCookies,
     login: {
       statusCode: loginResponse.statusCode,

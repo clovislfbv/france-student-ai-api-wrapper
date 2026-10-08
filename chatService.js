@@ -1,35 +1,29 @@
 const https = require('https');
-const { authenticateSession, loadEnv } = require('./loginService');
+const crypto = require('crypto');
+const { authenticateSession } = require('./loginService');
 
-async function getIABearerToken(finalCookieHeader, iaBase = 'https://ia.francestudent.org', credentials = {}) {
+const CLIENT_PLATFORM = 'web_fs_ai';
+const CLIENT_VERSION = process.env.FRANCE_STUDENT_CLIENT_VERSION || '287172e';
+const CLIENT_DEVICE_ID = crypto.randomUUID();
+
+async function getIABearerToken(finalCookieHeader, iaBase = 'https://ia.francestudent.org') {
   try {
-    const env = loadEnv();
-    const email = credentials.username
-      || credentials.email
-      || env.LOGIN_USER
-      || env.FRANCE_STUDENT_USER
-      || process.env.LOGIN_USER
-      || process.env.FRANCE_STUDENT_USER;
-    const password = credentials.password
-      || env.LOGIN_PASS
-      || env.FRANCE_STUDENT_PASS
-      || process.env.LOGIN_PASS
-      || process.env.FRANCE_STUDENT_PASS;
-
-    if (!email || !password) {
+    if (!finalCookieHeader) {
       return null;
     }
 
-    const apiBase = iaBase.replace('ia.francestudent.org', 'api.francestudent.org');
-    const tokenUrl = new URL('/user/login', apiBase);
-    const requestBody = JSON.stringify({ email, password });
+    const tokenUrl = new URL('/api/auth/api-token', iaBase);
     const tokenResp = await new Promise((resolve, reject) => {
       const r = https.request(tokenUrl, {
-        method: 'POST',
+        method: 'GET',
         headers: {
-          Accept: '*/*',
-          'Content-Type': 'application/json',
-          'Content-Length': Buffer.byteLength(requestBody),
+          Accept: 'application/json',
+          Cookie: finalCookieHeader,
+          Origin: tokenUrl.origin,
+          Referer: `${tokenUrl.origin}/`,
+          'francestudent-client-platform': CLIENT_PLATFORM,
+          'francestudent-client-version': CLIENT_VERSION,
+          'francestudent-device-id': CLIENT_DEVICE_ID,
           'User-Agent': 'Mozilla/5.0',
         },
       }, (resp) => {
@@ -39,26 +33,24 @@ async function getIABearerToken(finalCookieHeader, iaBase = 'https://ia.francest
         resp.on('end', () => resolve({ statusCode: resp.statusCode, body: d }));
       });
       r.on('error', reject);
-      r.write(requestBody);
       r.end();
     });
 
-    if (tokenResp && tokenResp.statusCode === 200) {
-      try {
-        const j = JSON.parse(tokenResp.body);
-        return j.token || null;
-      } catch (e) {
-        return null;
-      }
+    if (!tokenResp || tokenResp.statusCode !== 200) {
+      return null;
     }
-    return null;
+
+    const response = JSON.parse(tokenResp.body);
+    return typeof response.accessToken === 'string' && response.accessToken
+      ? response.accessToken
+      : null;
   } catch (e) {
     return null;
   }
 }
 
 function getLlmId(payload) {
-  return payload.llmId ?? payload.agentId ?? 101;
+  return payload.llmId ?? payload.agentId ?? 64;
 }
 
 function buildChatRequestBody(payload, message, isNewChat = true) {
