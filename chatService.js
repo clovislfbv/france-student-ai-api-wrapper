@@ -276,7 +276,17 @@ function streamChat(streamUrl, streamBody, bearer, res, options = {}) {
           Connection: 'keep-alive',
           'X-Accel-Buffering': 'no',
         });
-        // Preserve all native France Student events and their timing.
+        // Client gone (e.g. Safari in background): keep reading so the answer gets completed.
+ const drain = () => {
+          resp.unpipe(res);
+          resp.resume();
+        };
+ if (res.destroyed) {
+          drain();
+   return;
+        }
+        res.on('close', drain);
+ // Preserve all native France Student events and their timing.
         resp.pipe(res);
       },
     );
