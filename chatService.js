@@ -14,24 +14,28 @@ async function getIABearerToken(finalCookieHeader, iaBase = 'https://ia.francest
 
     const tokenUrl = new URL('/api/auth/api-token', iaBase);
     const tokenResp = await new Promise((resolve, reject) => {
-      const r = https.request(tokenUrl, {
-        method: 'GET',
-        headers: {
-          Accept: 'application/json',
-          Cookie: finalCookieHeader,
-          Origin: tokenUrl.origin,
-          Referer: `${tokenUrl.origin}/`,
-          'francestudent-client-platform': CLIENT_PLATFORM,
-          'francestudent-client-version': CLIENT_VERSION,
-          'francestudent-device-id': CLIENT_DEVICE_ID,
-          'User-Agent': 'Mozilla/5.0',
+      const r = https.request(
+        tokenUrl,
+        {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json',
+            Cookie: finalCookieHeader,
+            Origin: tokenUrl.origin,
+            Referer: `${tokenUrl.origin}/`,
+            'francestudent-client-platform': CLIENT_PLATFORM,
+            'francestudent-client-version': CLIENT_VERSION,
+            'francestudent-device-id': CLIENT_DEVICE_ID,
+            'User-Agent': 'Mozilla/5.0',
+          },
         },
-      }, (resp) => {
-        let d = '';
-        resp.setEncoding('utf8');
-        resp.on('data', (c) => d += c);
-        resp.on('end', () => resolve({ statusCode: resp.statusCode, body: d }));
-      });
+        (resp) => {
+          let d = '';
+          resp.setEncoding('utf8');
+          resp.on('data', (c) => (d += c));
+          resp.on('end', () => resolve({ statusCode: resp.statusCode, body: d }));
+        },
+      );
       r.on('error', reject);
       r.end();
     });
@@ -41,9 +45,7 @@ async function getIABearerToken(finalCookieHeader, iaBase = 'https://ia.francest
     }
 
     const response = JSON.parse(tokenResp.body);
-    return typeof response.accessToken === 'string' && response.accessToken
-      ? response.accessToken
-      : null;
+    return typeof response.accessToken === 'string' && response.accessToken ? response.accessToken : null;
   } catch (e) {
     return null;
   }
@@ -60,7 +62,7 @@ function buildChatRequestBody(payload, message, isNewChat = true) {
       initialContent: message,
       images: payload.images || [],
       enableCanvas: payload.enableCanvas !== undefined ? payload.enableCanvas : false,
-      enableWebSearch: true,
+      enableWebSearch: payload.enableWebSearch !== undefined ? payload.enableWebSearch : true,
       isIncognito: payload.isIncognito !== undefined ? payload.isIncognito : false,
       isPrivate: payload.isPrivate !== undefined ? payload.isPrivate : true,
     });
@@ -70,7 +72,7 @@ function buildChatRequestBody(payload, message, isNewChat = true) {
     content: message,
     agentId: getLlmId(payload),
     enableCanvas: payload.enableCanvas !== undefined ? payload.enableCanvas : false,
-    enableWebSearch: true,
+    enableWebSearch: payload.enableWebSearch !== undefined ? payload.enableWebSearch : true,
     images: payload.images || [],
   });
 }
@@ -108,94 +110,99 @@ function extractTextFromCompletedData(data) {
 
 function collectChatCompletion(streamUrl, streamBody, bearer) {
   return new Promise((resolve, reject) => {
-    const r = https.request(streamUrl, {
-      method: 'POST',
-      headers: {
-        Authorization: 'Bearer ' + bearer,
-        'Content-Type': 'application/json',
-        'Content-Length': Buffer.byteLength(streamBody),
-        'Accept': 'text/event-stream',
-        'User-Agent': 'node',
+    const r = https.request(
+      streamUrl,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + bearer,
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(streamBody),
+          Accept: 'text/event-stream',
+          'User-Agent': 'node',
+        },
       },
-    }, (resp) => {
-      let buffer = '';
-      let lastCompletedData = null;
-      let rawStream = '';
+      (resp) => {
+        let buffer = '';
+        let lastCompletedData = null;
+        let rawStream = '';
 
-      function considerEvent(eventType, eventData) {
-        if (!eventType || !eventData) {
-          return;
-        }
-
-        let parsedData = null;
-        try {
-          parsedData = JSON.parse(eventData);
-        } catch (e) {
-          parsedData = eventData;
-        }
-
-        const isCompletedEvent = eventType === 'completed'
-          || eventType === 'response.completed'
-          || (parsedData && parsedData.type === 'response.completed');
-
-        if (isCompletedEvent) {
-          lastCompletedData = parsedData;
-        }
-      }
-
-      function parseSseChunk(chunk) {
-        buffer += chunk;
-        const events = buffer.split('\n\n');
-        buffer = events.pop();
-
-        for (const event of events) {
-          if (!event.trim()) {
-            continue;
+        function considerEvent(eventType, eventData) {
+          if (!eventType || !eventData) {
+            return;
           }
 
-          const lines = event.split('\n');
-          let eventType = null;
-          let eventData = null;
+          let parsedData = null;
+          try {
+            parsedData = JSON.parse(eventData);
+          } catch (e) {
+            parsedData = eventData;
+          }
 
-          for (const line of lines) {
-            if (line.startsWith('event:')) {
-              eventType = line.slice(6).trim();
-            } else if (line.startsWith('data:')) {
-              eventData = line.slice(5).trim();
+          const isCompletedEvent =
+            eventType === 'completed' ||
+            eventType === 'response.completed' ||
+            (parsedData && parsedData.type === 'response.completed');
+
+          if (isCompletedEvent) {
+            lastCompletedData = parsedData;
+          }
+        }
+
+        function parseSseChunk(chunk) {
+          buffer += chunk;
+          const events = buffer.split('\n\n');
+          buffer = events.pop();
+
+          for (const event of events) {
+            if (!event.trim()) {
+              continue;
             }
+
+            const lines = event.split('\n');
+            let eventType = null;
+            let eventData = null;
+
+            for (const line of lines) {
+              if (line.startsWith('event:')) {
+                eventType = line.slice(6).trim();
+              } else if (line.startsWith('data:')) {
+                eventData = line.slice(5).trim();
+              }
+            }
+
+            considerEvent(eventType, eventData);
+          }
+        }
+
+        resp.setEncoding('utf8');
+        resp.on('data', (chunk) => {
+          rawStream += chunk;
+          parseSseChunk(chunk);
+        });
+        resp.on('end', () => {
+          if (buffer.trim()) {
+            parseSseChunk('\n\n');
           }
 
-          considerEvent(eventType, eventData);
-        }
-      }
+          if (resp.statusCode && resp.statusCode >= 400) {
+            reject(new Error(`France Student chat error ${resp.statusCode}: ${rawStream.slice(0, 500)}`));
+            return;
+          }
 
-      resp.setEncoding('utf8');
-      resp.on('data', (chunk) => {
-        rawStream += chunk;
-        parseSseChunk(chunk);
-      });
-      resp.on('end', () => {
-        if (buffer.trim()) {
-          parseSseChunk('\n\n');
-        }
+          if (!lastCompletedData) {
+            reject(new Error('No completed response received'));
+            return;
+          }
 
-        if (resp.statusCode && resp.statusCode >= 400) {
-          reject(new Error(`France Student chat error ${resp.statusCode}: ${rawStream.slice(0, 500)}`));
-          return;
-        }
-
-        if (!lastCompletedData) {
-          reject(new Error('No completed response received'));
-          return;
-        }
-
-        resolve({
-          text: extractTextFromCompletedData(lastCompletedData),
-          data: lastCompletedData,
-          rawStream,
+          resolve({
+            text: extractTextFromCompletedData(lastCompletedData),
+            data: lastCompletedData,
+            rawStream,
+          });
         });
-      });
-    });
+      },
+    );
 
     r.on('error', reject);
     r.write(streamBody);
@@ -212,7 +219,7 @@ async function createFranceStudentChatCompletion(payload) {
 
   const session = await authenticateSession(credentials);
   if (!session || !session.success) {
-    throw new Error('Échec de l\'authentification');
+    throw new Error("Échec de l'authentification");
   }
 
   const message = payload.message || payload.text || payload.content || '';
@@ -248,26 +255,31 @@ async function createFranceStudentChatCompletion(payload) {
 function streamChat(streamUrl, streamBody, bearer, res, options = {}) {
   const debugStream = options.debugStream === true;
   if (!debugStream) {
-    const r = https.request(streamUrl, {
-      method: 'POST',
-      headers: {
-        Authorization: 'Bearer ' + bearer,
-        'Content-Type': 'application/json',
-        'Content-Length': Buffer.byteLength(streamBody),
-        Accept: 'text/event-stream',
-        'User-Agent': 'node',
+    const r = https.request(
+      streamUrl,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + bearer,
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(streamBody),
+          Accept: 'text/event-stream',
+          'User-Agent': 'node',
+        },
       },
-    }, (resp) => {
-      console.info(`France Student chat stream: ${resp.statusCode} ${streamUrl.pathname}`);
-      res.writeHead(resp.statusCode || 200, {
-        'Content-Type': resp.statusCode >= 400 ? 'text/plain; charset=utf-8' : 'text/event-stream; charset=utf-8',
-        'Cache-Control': 'no-cache, no-transform',
-        Connection: 'keep-alive',
-        'X-Accel-Buffering': 'no',
-      });
-      // Preserve all native France Student events and their timing.
-      resp.pipe(res);
-    });
+      (resp) => {
+        console.info(`France Student chat stream: ${resp.statusCode} ${streamUrl.pathname}`);
+        res.writeHead(resp.statusCode || 200, {
+          'Content-Type':
+            resp.statusCode >= 400 ? 'text/plain; charset=utf-8' : 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          Connection: 'keep-alive',
+          'X-Accel-Buffering': 'no',
+        });
+        // Preserve all native France Student events and their timing.
+        resp.pipe(res);
+      },
+    );
 
     r.on('error', (error) => {
       if (!res.headersSent) {
@@ -281,62 +293,88 @@ function streamChat(streamUrl, streamBody, bearer, res, options = {}) {
     return;
   }
 
-  const r = https.request(streamUrl, {
-    method: 'POST',
-    headers: {
-      Authorization: 'Bearer ' + bearer,
-      'Content-Type': 'application/json',
-      'Content-Length': Buffer.byteLength(streamBody),
-      'Accept': 'text/event-stream',
-      'User-Agent': 'node',
+  const r = https.request(
+    streamUrl,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + bearer,
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(streamBody),
+        Accept: 'text/event-stream',
+        'User-Agent': 'node',
+      },
     },
-  }, (resp) => {
-    let buffer = '';
-    let lastCompletedEvent = null;
-    const rawChunks = [];
-    const parsedEvents = [];
+    (resp) => {
+      let buffer = '';
+      let lastCompletedEvent = null;
+      const rawChunks = [];
+      const parsedEvents = [];
 
-    function considerEvent(eventType, eventData) {
-      if (!eventType || !eventData) {
-        return;
+      function considerEvent(eventType, eventData) {
+        if (!eventType || !eventData) {
+          return;
+        }
+
+        let parsedData = null;
+        try {
+          parsedData = JSON.parse(eventData);
+        } catch (e) {
+          parsedData = null;
+        }
+
+        const isCompletedEvent =
+          eventType === 'completed' ||
+          eventType === 'response.completed' ||
+          (parsedData && parsedData.type === 'response.completed');
+
+        parsedEvents.push({
+          eventType,
+          eventData,
+          parsedData,
+          isCompletedEvent,
+        });
+
+        if (isCompletedEvent) {
+          lastCompletedEvent = parsedData
+            ? `event:${eventType}\ndata:${JSON.stringify(parsedData)}`
+            : `event:${eventType}\ndata:${eventData}`;
+        }
       }
 
-      let parsedData = null;
-      try {
-        parsedData = JSON.parse(eventData);
-      } catch (e) {
-        parsedData = null;
-      }
+      resp.setEncoding('utf8');
+      resp.on('data', (chunk) => {
+        rawChunks.push(chunk);
+        buffer += chunk;
+        // Parse SSE events (format: "event: type\ndata: {...}\n\n")
+        const events = buffer.split('\n\n');
+        buffer = events.pop(); // Keep incomplete event in buffer
 
-      const isCompletedEvent = eventType === 'completed'
-        || eventType === 'response.completed'
-        || (parsedData && parsedData.type === 'response.completed');
+        for (const event of events) {
+          if (event.trim()) {
+            const lines = event.split('\n');
+            let eventType = null;
+            let eventData = null;
 
-      parsedEvents.push({
-        eventType,
-        eventData,
-        parsedData,
-        isCompletedEvent,
+            for (const line of lines) {
+              if (line.startsWith('event:')) {
+                eventType = line.slice(6).trim();
+              } else if (line.startsWith('data:')) {
+                eventData = line.slice(5).trim();
+              }
+            }
+
+            considerEvent(eventType, eventData);
+          }
+        }
       });
 
-      if (isCompletedEvent) {
-        lastCompletedEvent = parsedData
-          ? `event:${eventType}\ndata:${JSON.stringify(parsedData)}`
-          : `event:${eventType}\ndata:${eventData}`;
-      }
-    }
+      resp.on('end', () => {
+        const rawStream = rawChunks.join('');
 
-    resp.setEncoding('utf8');
-    resp.on('data', (chunk) => {
-      rawChunks.push(chunk);
-      buffer += chunk;
-      // Parse SSE events (format: "event: type\ndata: {...}\n\n")
-      const events = buffer.split('\n\n');
-      buffer = events.pop(); // Keep incomplete event in buffer
-
-      for (const event of events) {
-        if (event.trim()) {
-          const lines = event.split('\n');
+        // Handle last partial event if exists
+        if (buffer.trim()) {
+          const lines = buffer.split('\n');
           let eventType = null;
           let eventData = null;
 
@@ -344,62 +382,47 @@ function streamChat(streamUrl, streamBody, bearer, res, options = {}) {
             if (line.startsWith('event:')) {
               eventType = line.slice(6).trim();
             } else if (line.startsWith('data:')) {
-                  eventData = line.slice(5).trim();
+              eventData = line.slice(5).trim();
             }
           }
 
-              considerEvent(eventType, eventData);
-        }
-      }
-    });
-
-    resp.on('end', () => {
-      const rawStream = rawChunks.join('');
-
-      // Handle last partial event if exists
-      if (buffer.trim()) {
-        const lines = buffer.split('\n');
-        let eventType = null;
-        let eventData = null;
-
-        for (const line of lines) {
-          if (line.startsWith('event:')) {
-            eventType = line.slice(6).trim();
-          } else if (line.startsWith('data:')) {
-            eventData = line.slice(5).trim();
-          }
+          considerEvent(eventType, eventData);
         }
 
-        considerEvent(eventType, eventData);
-      }
+        if (debugStream) {
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(
+            JSON.stringify(
+              {
+                ok: true,
+                rawStream,
+                parsedEvents,
+                lastCompletedEvent,
+                statusCode: resp.statusCode || null,
+                headers: resp.headers || {},
+              },
+              null,
+              2,
+            ),
+          );
+          return;
+        }
 
-      if (debugStream) {
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({
-          ok: true,
-          rawStream,
-          parsedEvents,
-          lastCompletedEvent,
-          statusCode: resp.statusCode || null,
-          headers: resp.headers || {},
-        }, null, 2));
-        return;
-      }
-
-      // Send only the completed event to client
-      if (lastCompletedEvent) {
-        res.writeHead(200, {
-          'Content-Type': 'text/event-stream',
-          'Cache-Control': 'no-cache',
-          'Connection': 'keep-alive',
-        });
-        res.end(lastCompletedEvent + '\n\n');
-      } else {
-        res.writeHead(502, { 'Content-Type': 'text/plain' });
-        res.end('Error: No completed response received');
-      }
-    });
-  });
+        // Send only the completed event to client
+        if (lastCompletedEvent) {
+          res.writeHead(200, {
+            'Content-Type': 'text/event-stream',
+            'Cache-Control': 'no-cache',
+            Connection: 'keep-alive',
+          });
+          res.end(lastCompletedEvent + '\n\n');
+        } else {
+          res.writeHead(502, { 'Content-Type': 'text/plain' });
+          res.end('Error: No completed response received');
+        }
+      });
+    },
+  );
 
   r.on('error', (err) => {
     if (!res.headersSent) {
@@ -423,7 +446,7 @@ async function handleChatRequest(payload, res) {
     const session = await authenticateSession(credentials);
     if (!session || !session.success) {
       res.writeHead(502, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: 'Échec de l\'authentification' }));
+      res.end(JSON.stringify({ error: "Échec de l'authentification" }));
       return;
     }
 

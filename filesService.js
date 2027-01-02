@@ -12,11 +12,7 @@ function sendJson(res, statusCode, payload) {
 }
 
 function proxyFranceStudentApi(apiUrl, bearer, options = {}) {
-  const {
-    method = 'GET',
-    headers = {},
-    body = null,
-  } = options;
+  const { method = 'GET', headers = {}, body = null } = options;
 
   return new Promise((resolve, reject) => {
     const requestHeaders = {
@@ -32,28 +28,32 @@ function proxyFranceStudentApi(apiUrl, bearer, options = {}) {
       requestHeaders['Content-Length'] = Buffer.byteLength(body);
     }
 
-    const request = https.request(apiUrl, {
-      method,
-      headers: requestHeaders,
-    }, (response) => {
-      const chunks = [];
+    const request = https.request(
+      apiUrl,
+      {
+        method,
+        headers: requestHeaders,
+      },
+      (response) => {
+        const chunks = [];
 
-      response.on('data', (chunk) => {
-        chunks.push(chunk);
-      });
-
-      response.on('end', () => {
-        const responseBody = Buffer.concat(chunks);
-        const contentType = response.headers['content-type'] || 'application/octet-stream';
-
-        resolve({
-          statusCode: response.statusCode || 0,
-          headers: response.headers,
-          contentType,
-          body: responseBody,
+        response.on('data', (chunk) => {
+          chunks.push(chunk);
         });
-      });
-    });
+
+        response.on('end', () => {
+          const responseBody = Buffer.concat(chunks);
+          const contentType = response.headers['content-type'] || 'application/octet-stream';
+
+          resolve({
+            statusCode: response.statusCode || 0,
+            headers: response.headers,
+            contentType,
+            body: responseBody,
+          });
+        });
+      },
+    );
 
     request.on('error', reject);
 
@@ -68,7 +68,7 @@ function proxyFranceStudentApi(apiUrl, bearer, options = {}) {
 async function getAuthenticatedBearer() {
   const session = await authenticateSession();
   if (!session || !session.success) {
-    throw new Error('Échec de l\'authentification');
+    throw new Error("Échec de l'authentification");
   }
 
   const iaBase = process.env.IA_URL || 'https://ia.francestudent.org';
@@ -96,7 +96,8 @@ async function handleFilesRequest(res) {
     const apiResponse = await proxyFranceStudentApi(filesUrl, bearer);
     forwardApiResponse(res, apiResponse);
   } catch (error) {
-    const statusCode = error.message.includes('authentification') || error.message.includes('Bearer') ? 502 : 500;
+    const statusCode =
+      error.message.includes('authentification') || error.message.includes('Bearer') ? 502 : 500;
     sendJson(res, statusCode, { error: error.message });
   }
 }
@@ -126,7 +127,8 @@ async function handleFileUploadRequest(req, res, rawBody) {
 
     forwardApiResponse(res, apiResponse);
   } catch (error) {
-    const statusCode = error.message.includes('authentification') || error.message.includes('Bearer') ? 502 : 500;
+    const statusCode =
+      error.message.includes('authentification') || error.message.includes('Bearer') ? 502 : 500;
     sendJson(res, statusCode, { error: error.message });
   }
 }

@@ -318,7 +318,7 @@ LOGIN_USER=user@example.com
 LOGIN_PASS=password
 PORT=3000
 IA_URL=https://ia.francestudent.org
-OPENAI_DEFAULT_MODEL=64
+OPENAI_DEFAULT_MODEL=-2005
 ```
 
 ## Fonctionnement interne

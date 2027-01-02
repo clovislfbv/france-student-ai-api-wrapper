@@ -135,9 +135,10 @@ function extractFormInputs(formHtml) {
 
 function findFormByButtonLabel(html, labelPattern) {
   const formRegex = /<form\b([^>]*)>([\s\S]*?)<\/form>/gi;
-  const matcher = labelPattern instanceof RegExp
-    ? new RegExp(labelPattern.source, labelPattern.flags)
-    : new RegExp(String(labelPattern), 'i');
+  const matcher =
+    labelPattern instanceof RegExp
+      ? new RegExp(labelPattern.source, labelPattern.flags)
+      : new RegExp(String(labelPattern), 'i');
 
   for (const match of html.matchAll(formRegex)) {
     const formHtml = match[0];
@@ -213,60 +214,65 @@ function requestPage(url, options = {}) {
   } = options;
 
   return new Promise((resolve, reject) => {
-    const request = https.request(url, {
-      method,
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        ...(cookieJar.size ? { Cookie: cookieJarToHeader(cookieJar) } : {}),
-        ...headers,
+    const request = https.request(
+      url,
+      {
+        method,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          ...(cookieJar.size ? { Cookie: cookieJarToHeader(cookieJar) } : {}),
+          ...headers,
+        },
       },
-    }, (response) => {
-      let responseBody = '';
+      (response) => {
+        let responseBody = '';
 
-      applySetCookieHeader(cookieJar, response.headers['set-cookie']);
+        applySetCookieHeader(cookieJar, response.headers['set-cookie']);
 
-      response.setEncoding('utf8');
-      response.on('data', (chunk) => {
-        responseBody += chunk;
-      });
-
-      response.on('end', () => {
-        const statusCode = response.statusCode || 0;
-        const location = response.headers.location;
-        const isRedirect = [301, 302, 303, 307, 308].includes(statusCode);
-
-        if (followRedirects && isRedirect && location && maxRedirects > 0) {
-          const nextUrl = new URL(location, url).href;
-          const nextMethod = statusCode === 303 || ((statusCode === 301 || statusCode === 302) && method === 'POST')
-            ? 'GET'
-            : method;
-
-          requestPage(nextUrl, {
-            method: nextMethod,
-            headers: {
-              ...(nextMethod === 'GET' ? {} : headers),
-              Referer: url,
-            },
-            body: nextMethod === 'GET' ? null : body,
-            cookieJar,
-            followRedirects: true,
-            maxRedirects: maxRedirects - 1,
-          }).then(resolve, reject);
-          return;
-        }
-
-        resolve({
-          statusCode,
-          headers: response.headers,
-          body: responseBody,
-          url,
-          title: extractHtmlTitle(responseBody),
-          cookies: cookieJarToArray(cookieJar),
-          cookieHeader: cookieJarToHeader(cookieJar),
+        response.setEncoding('utf8');
+        response.on('data', (chunk) => {
+          responseBody += chunk;
         });
-      });
-    });
+
+        response.on('end', () => {
+          const statusCode = response.statusCode || 0;
+          const location = response.headers.location;
+          const isRedirect = [301, 302, 303, 307, 308].includes(statusCode);
+
+          if (followRedirects && isRedirect && location && maxRedirects > 0) {
+            const nextUrl = new URL(location, url).href;
+            const nextMethod =
+              statusCode === 303 || ((statusCode === 301 || statusCode === 302) && method === 'POST')
+                ? 'GET'
+                : method;
+
+            requestPage(nextUrl, {
+              method: nextMethod,
+              headers: {
+                ...(nextMethod === 'GET' ? {} : headers),
+                Referer: url,
+              },
+              body: nextMethod === 'GET' ? null : body,
+              cookieJar,
+              followRedirects: true,
+              maxRedirects: maxRedirects - 1,
+            }).then(resolve, reject);
+            return;
+          }
+
+          resolve({
+            statusCode,
+            headers: response.headers,
+            body: responseBody,
+            url,
+            title: extractHtmlTitle(responseBody),
+            cookies: cookieJarToArray(cookieJar),
+            cookieHeader: cookieJarToHeader(cookieJar),
+          });
+        });
+      },
+    );
 
     request.on('error', reject);
 
@@ -304,9 +310,7 @@ function buildCookieHeader(headers) {
     return '';
   }
 
-  return setCookie
-    .map((cookie) => cookie.split(';', 1)[0])
-    .join('; ');
+  return setCookie.map((cookie) => cookie.split(';', 1)[0]).join('; ');
 }
 
 function mergeCookieHeaders(...cookieHeaders) {
@@ -446,18 +450,20 @@ async function authenticateSession(credentials = {}, env = loadEnv()) {
   const loginUrl = env.LOGIN_URL || 'https://my.francestudent.org/login';
   const iaUrl = env.IA_URL || 'https://ia.francestudent.org/';
   const iaLoginUrl = env.IA_LOGIN_URL || 'https://ia.francestudent.org/login';
-  const username = credentials.username
-    || env.LOGIN_USER
-    || env.FRANCE_STUDENT_USER
-    || process.env.LOGIN_USER
-    || process.env.FRANCE_STUDENT_USER
-    || (rememberedCredentials ? rememberedCredentials.username : undefined);
-  const password = credentials.password
-    || env.LOGIN_PASS
-    || env.FRANCE_STUDENT_PASS
-    || process.env.LOGIN_PASS
-    || process.env.FRANCE_STUDENT_PASS
-    || (rememberedCredentials ? rememberedCredentials.password : undefined);
+  const username =
+    credentials.username ||
+    env.LOGIN_USER ||
+    env.FRANCE_STUDENT_USER ||
+    process.env.LOGIN_USER ||
+    process.env.FRANCE_STUDENT_USER ||
+    (rememberedCredentials ? rememberedCredentials.username : undefined);
+  const password =
+    credentials.password ||
+    env.LOGIN_PASS ||
+    env.FRANCE_STUDENT_PASS ||
+    process.env.LOGIN_PASS ||
+    process.env.FRANCE_STUDENT_PASS ||
+    (rememberedCredentials ? rememberedCredentials.password : undefined);
 
   // If no explicit credentials provided, try cached session first
   const noExplicitCreds = !credentials.username && !credentials.password;
@@ -484,7 +490,9 @@ async function authenticateSession(credentials = {}, env = loadEnv()) {
   }
 
   if (!username || !password) {
-    throw new Error('Identifiants manquants: définissez LOGIN_USER/LOGIN_PASS ou FRANCE_STUDENT_USER/FRANCE_STUDENT_PASS');
+    throw new Error(
+      'Identifiants manquants: définissez LOGIN_USER/LOGIN_PASS ou FRANCE_STUDENT_USER/FRANCE_STUDENT_PASS',
+    );
   }
 
   // Keep the latest successful credentials in memory so /chat can re-authenticate
@@ -505,14 +513,19 @@ async function authenticateSession(credentials = {}, env = loadEnv()) {
   }
 
   const loginCookies = buildCookieHeader(loginPage.headers);
-  const loginResponse = await postForm(loginUrl, {
-    token: csrfToken,
-    username,
-    password,
-  }, loginCookies, {
-    Origin: new URL(loginUrl).origin,
-    Referer: loginPage.url,
-  });
+  const loginResponse = await postForm(
+    loginUrl,
+    {
+      token: csrfToken,
+      username,
+      password,
+    },
+    loginCookies,
+    {
+      Origin: new URL(loginUrl).origin,
+      Referer: loginPage.url,
+    },
+  );
 
   const mySessionCookies = loginResponse.cookieHeader;
 
@@ -520,24 +533,22 @@ async function authenticateSession(credentials = {}, env = loadEnv()) {
   const iaCookies = buildCookieHeader(iaResponse.headers);
   const iaLoginGetResponse = await fetchPage(iaLoginUrl, mergeCookieHeaders(mySessionCookies, iaCookies));
 
-  const iaLoginResponse = await clickAuthButtons(
-    iaLoginUrl,
-    mySessionCookies,
-    iaCookies
-  );
+  const iaLoginResponse = await clickAuthButtons(iaLoginUrl, mySessionCookies, iaCookies);
 
   const finalCookies = mergeCookieHeaders(
     mySessionCookies,
     iaCookies,
-    iaLoginResponse.cookieHeader || iaLoginResponse.cookies.map((cookie) => `${cookie.name}=${cookie.value}`).join('; ')
+    iaLoginResponse.cookieHeader ||
+      iaLoginResponse.cookies.map((cookie) => `${cookie.name}=${cookie.value}`).join('; '),
   );
   const finalIaResponse = await fetchPage(iaUrl, finalCookies);
 
   const finalPath = finalIaResponse ? new URL(finalIaResponse.url).pathname : '';
-  const authenticated = finalIaResponse
-    && finalIaResponse.statusCode === 200
-    && finalPath !== '/login'
-    && finalPath !== '/login/';
+  const authenticated =
+    finalIaResponse &&
+    finalIaResponse.statusCode === 200 &&
+    finalPath !== '/login' &&
+    finalPath !== '/login/';
 
   // Cache only a session that reached the authenticated IA application.
   if (authenticated) {

@@ -12,14 +12,16 @@ function sendJson(res, statusCode, payload) {
 }
 
 function isValidChatId(chatId) {
-  return typeof chatId === 'string'
-    && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(chatId);
+  return (
+    typeof chatId === 'string' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(chatId)
+  );
 }
 
 async function getAuthenticatedBearer() {
   const session = await authenticateSession();
   if (!session || !session.success) {
-    throw new Error('Échec de l\'authentification');
+    throw new Error("Échec de l'authentification");
   }
 
   const iaBase = process.env.IA_URL || 'https://ia.francestudent.org';
@@ -54,7 +56,8 @@ async function handleChatDetailsRequest(chatId, res) {
     });
     res.end(apiResponse.body);
   } catch (error) {
-    const statusCode = error.message.includes('authentification') || error.message.includes('Bearer') ? 502 : 500;
+    const statusCode =
+      error.message.includes('authentification') || error.message.includes('Bearer') ? 502 : 500;
     sendJson(res, statusCode, { error: error.message });
   }
 }

@@ -97,7 +97,10 @@ function createServer() {
       return;
     }
 
-    if ((requestUrl.pathname === '/v1/chat/completions' || requestUrl.pathname === '/chat/completions') && req.method === 'POST') {
+    if (
+      (requestUrl.pathname === '/v1/chat/completions' || requestUrl.pathname === '/chat/completions') &&
+      req.method === 'POST'
+    ) {
       const rawBody = await readRequestBody(req);
       const payload = rawBody.length ? JSON.parse(rawBody.toString('utf8')) : {};
       await handleOpenAiChatCompletionsRequest(payload, res);

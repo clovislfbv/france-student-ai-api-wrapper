@@ -4,35 +4,39 @@ const { getIABearerToken } = require('./chatService');
 
 function fetchAgents(agentsUrl, bearer) {
   return new Promise((resolve, reject) => {
-    const request = https.request(agentsUrl, {
-      method: 'GET',
-      headers: {
-        Authorization: 'Bearer ' + bearer,
-        Accept: 'application/json',
-        'User-Agent': 'node',
+    const request = https.request(
+      agentsUrl,
+      {
+        method: 'GET',
+        headers: {
+          Authorization: 'Bearer ' + bearer,
+          Accept: 'application/json',
+          'User-Agent': 'node',
+        },
       },
-    }, (response) => {
-      let body = '';
+      (response) => {
+        let body = '';
 
-      response.setEncoding('utf8');
-      response.on('data', (chunk) => {
-        body += chunk;
-      });
-      response.on('end', () => {
-        let data = null;
-        try {
-          data = body ? JSON.parse(body) : null;
-        } catch (error) {
-          reject(new Error(`Réponse JSON invalide depuis /chats/agents: ${body.slice(0, 200)}`));
-          return;
-        }
-
-        resolve({
-          statusCode: response.statusCode || 0,
-          data,
+        response.setEncoding('utf8');
+        response.on('data', (chunk) => {
+          body += chunk;
         });
-      });
-    });
+        response.on('end', () => {
+          let data = null;
+          try {
+            data = body ? JSON.parse(body) : null;
+          } catch (error) {
+            reject(new Error(`Réponse JSON invalide depuis /chats/agents: ${body.slice(0, 200)}`));
+            return;
+          }
+
+          resolve({
+            statusCode: response.statusCode || 0,
+            data,
+          });
+        });
+      },
+    );
 
     request.on('error', reject);
     request.end();
@@ -44,7 +48,7 @@ async function handleAgentsRequest(res) {
     const session = await authenticateSession();
     if (!session || !session.success) {
       res.writeHead(502, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: 'Échec de l\'authentification' }));
+      res.end(JSON.stringify({ error: "Échec de l'authentification" }));
       return;
     }
 
